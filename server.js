@@ -1,13 +1,9 @@
-import express from 'express';
-import { GoogleGenAI } from '@google/genai';
-import dotenv from 'dotenv';
-import path from 'path';
-import { fileURLToPath } from 'url';
+const express = require('express');
+const { GoogleGenAI } = require('@google/genai');
+const dotenv = require('dotenv');
+const path = require('path');
 
 dotenv.config();
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -15,10 +11,8 @@ const PORT = process.env.PORT || 3000;
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
-// Inicializa el cliente oficial de Gemini usando la variable de entorno en Render
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
-// Historial en memoria para la ruta de consultas recientes
 const historialAnalisis = [];
 
 function obtenerFechaHoraColombia() {
@@ -131,7 +125,6 @@ CARTELERA AUDITADA - ${fecha.toUpperCase()} (Hora consulta: ${hora} COL)
   }
 });
 
-// Ruta compatible con el botón de consultas/imágenes guardadas
 app.get('/api/images', (req, res) => {
   res.json(historialAnalisis);
 });
@@ -143,3 +136,4 @@ app.get('*', (req, res) => {
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`Servidor corriendo en el puerto ${PORT}`);
 });
+
