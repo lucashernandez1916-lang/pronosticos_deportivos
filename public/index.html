@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pronósticos Deportivos AI</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: sans-serif; }
+        body { background: #0f172a; color: #f8fafc; padding: 20px; }
+        .container { max-width: 600px; margin: 0 auto; }
+        h1 { text-align: center; margin-bottom: 20px; color: #38bdf8; }
+        .form-group { margin-bottom: 15px; }
+        label { display: block; margin-bottom: 5px; font-size: 0.9rem; color: #94a3b8; }
+        input, select { width: 100%; padding: 12px; border-radius: 8px; border: 1px solid #334155; background: #1e293b; color: white; font-size: 1rem; }
+        button { width: 100%; padding: 15px; border-radius: 8px; border: none; background: #2563eb; color: white; font-size: 1rem; font-weight: bold; cursor: pointer; margin-top: 10px; }
+        button:hover { background: #1d4ed8; }
+        #resultado, #cargar-imagenes { margin-top: 20px; padding: 15px; border-radius: 8px; background: #1e293b; display: none; white-space: pre-wrap; line-height: 1.5; }
+        .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-top: 20px; }
+        .gallery img { width: 100%; height: auto; border-radius: 8px; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Pronósticos Deportivos</h1>
+        <div class="form-group">
+            <label>Deporte</label>
+            <input type="text" id="deportes" placeholder="Ej. Fútbol, NBA, NHL, Tenis">
+        </div>
+        <div class="form-group">
+            <label>Mercado</label>
+            <select id="mercado">
+                <option value="Under de Equipo">Under de Equipo</option>
+                <option value="Under de Partido">Under de Partido</option>
+            </select>
+        </div>
+        <div class="form-group">
+            <label>Equipo o Partido</label>
+            <input type="text" id="partido" placeholder="Ej. Bucaramanga vs Santa Fe">
+        </div>
+        <button onclick="generarPronostico()">Consultar Pronóstico</button>
+
+        <div id="resultado"></div>
+        <button id="btn-imagenes" style="background:#0d9488;" onclick="cargarImagenes()">Ver Imágenes de Análisis</button>
+        <div id="cargar-imagenes" class="gallery"></div>
+    </div>
+
+    <script>
+        async function generarPronostico() {
+            const resDiv = document.getElementById('resultado');
+            resDiv.style.display = 'block';
+            resDiv.innerText = 'Consultando a la IA...';
+
+            const payload = {
+                deportes: document.getElementById('deportes').value,
+                mercado: document.getElementById('mercado').value,
+                partido: document.getElementById('partido').value,
+                equipo: document.getElementById('partido').value
+            };
+
+            try {
+                const response = await fetch('/api/pronostico', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                const data = await response.json();
+                resDiv.innerText = data.pronostico || JSON.stringify(data);
+            } catch (err) {
+                resDiv.innerText = 'Error al conectar con el servidor: ' + err.message;
+            }
+        }
+
+        async function cargarImagenes() {
+            const galeria = document.getElementById('cargar-imagenes');
+            galeria.style.display = 'grid';
+            galeria.innerHTML = 'Cargando imágenes...';
+
+            try {
+                const response = await fetch('/api/images');
+                const data = await response.json();
+                galeria.innerHTML = '';
+                if (data.imagenes && data.imagenes.length > 0) {
+                    data.imagenes.forEach(img => {
+                        const elem = document.createElement('img');
+                        elem.src = img;
+                        galeria.appendChild(elem);
+                    });
+                } else {
+                    galeria.innerHTML = 'No se encontraron imágenes.';
+                }
+            } catch (err) {
+                galeria.innerHTML = 'Error al cargar imágenes.';
+            }
+        }
+    </script>
+</body>
+</html>
