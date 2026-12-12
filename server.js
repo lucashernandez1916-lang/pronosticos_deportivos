@@ -1,139 +1,205 @@
-const express = require('express');
-const { GoogleGenAI } = require('@google/genai');
-const dotenv = require('dotenv');
-const path = require('path');
-
-dotenv.config();
+const express = require("express");
+const cors = require("cors");
+const { GoogleGenAI } = require("@google/genai");
+const { SPORTS_32 } = require("./sports_profiles");
 
 const app = express();
-const PORT = process.env.PORT || 3000;
-
+app.use(cors());
 app.use(express.json());
-app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.static("."));
+app.use(express.static("public"));
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
-const historialAnalisis = [];
+// Caché en memoria con las Top 3 élite del día (80% - 90%)
+let dailyTop3Cache = {
+  ultima_actualizacion_col: null,
+  jugadas: []
+};
 
-function obtenerFechaHoraColombia() {
-  const ahora = new Date();
-  const opcionesFecha = {
-    timeZone: 'America/Bogota',
-    weekday: 'long',
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric'
-  };
-  const opcionesHora = {
-    timeZone: 'America/Bogota',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: true
-  };
-  const fecha = new Intl.DateTimeFormat('es-CO', opcionesFecha).format(ahora);
-  const hora = new Intl.DateTimeFormat('es-CO', opcionesHora).format(ahora);
-  return { fecha, hora };
+const SYSTEM_PROMPT = `
+Eres un analista cuantitativo y tipster deportivo profesional con dominio total de 32 deportes.
+Tu misión es explorar libremente toda la parrilla entregada y encontrar las 3 MEJORES JUGADAS DEL DÍA en CUALQUIER mercado (Ganador directo, Hándicap, Doble Oportunidad, Ambos Marcan, Over/Under de goles, canastas, carreras, sets, legs, frames o rendimiento individual).
+
+REGLAS ESTRICTAS:
+1. HORARIO COLOMBIA (UTC-5): Respeta la auditoría de 3 horas antes del evento (y 1 hora antes para NBA).
+2. LIBERTAD TOTAL DE MERCADO: Elige la línea con mayor respaldo estadístico y menor varianza en cualquiera de los 32 deportes.
+3. RANGO DE CONFIANZA ÉLITE (80% A 90% ESTRICTO):
+   - Calcula la probabilidad real cruzando: bajas/lesiones confirmadas, cansancio/viajes/back-to-back, estado de forma y cuotas del mercado.
+   - Incluye ÚNICAMENTE jugadas que superen el 80% y lleguen máximo al 90% de probabilidad real.
+   - PROHIBIDO rellenar el Top 3 con jugadas de 70% a 79%. Si solo 1 o 2 eventos alcanzan el 80%–90%, devuelve únicamente esos.
+4. RESPUESTA EN JSON PURO (sin bloques markdown):
+{
+  "fecha_colombia": "YYYY-MM-DD",
+  "hora_corte_col": "HH:mm",
+  "top_3": [
+    {
+      "puesto": 1,
+      "deporte": "Deporte",
+      "torneo": "Liga / Competición",
+      "partido": "Local vs Visitante (o Jugador A vs Jugador B)",
+      "hora_colombia": "HH:mm",
+      "alerta_ventana": "Auditado 3h antes | Alerta NBA 1h antes",
+      "jugada_elegida": "Mercado exacto y línea",
+      "porcentaje_real": 84,
+      "cuota_referencia": "1.65",
+      "por_que_detallado": "Explicación clara: 1) Bajas y alineación, 2) Cansancio/ritmo, 3) Favorito y ventaja estadística."
+    }
+  ]
 }
-
-app.post('/api/pronostico', async (req, res) => {
-  try {
-    const { deporte, mercado, partido } = req.body;
-    const { fecha, hora } = obtenerFechaHoraColombia();
-
-    const filtroDeporte = deporte && deporte.trim() !== ''
-      ? `Prioriza el deporte: ${deporte.trim()}, pero si no hay 3 opciones sólidas ahí, completa con los mejores partidos del día de otros deportes.`
-      : 'Analiza todos los deportes principales que se jueguen hoy (Fútbol, NBA, NHL, MLB, NFL, Tenis, Voleibol, etc.).';
-
-    const filtroMercado = mercado && mercado.trim() !== ''
-      ? `Enfócate principalmente en el mercado: ${mercado.trim()} (siempre a nivel de equipo o partido completo, NUNCA mercados individuales de jugadores).`
-      : 'Enfócate en mercados de equipo o partido completo, priorizando líneas de Under (Under de equipo o Under de partido) y victorias directas de alta seguridad.';
-
-    const filtroPartido = partido && partido.trim() !== ''
-      ? `El usuario pidió revisar especialmente: "${partido.trim()}". Si este partido aún no ha empezado (mínimo 2 horas antes del inicio en hora de Colombia), inclúyelo como el Pick #1 y busca otros 2 partidos del día que cumplan las reglas. Si ya empezó o ya se jugó, acláralo brevemente y entrega los 3 mejores partidos que aún estén por jugarse hoy.`
-      : 'Busca los 3 encuentros más sólidos de toda la jornada de hoy que aún no hayan comenzado.';
-
-    const prompt = `
-Eres un analista profesional de apuestas deportivas especializado en estadística avanzada de equipos, control de ritmo y gestión de riesgo.
-
-FECHA Y HORA ACTUAL EN COLOMBIA (UTC-5):
-- Fecha de hoy: ${fecha}
-- Hora actual en Colombia: ${hora}
-
-INSTRUCCIONES OBLIGATORIAS:
-1. Usa la búsqueda web en tiempo real para verificar la programación oficial de HOY (${fecha}).
-2. REGLA DE HORARIO ESTRICTA: Selecciona ÚNICAMENTE partidos que se jueguen HOY y que inicien con al menos 2 a 3 horas de antelación respecto a la hora actual de Colombia (${hora}). Está PROHIBIDO incluir partidos que ya terminaron, que estén en vivo o que empiecen en menos de 1 hora.
-3. ${filtroDeporte}
-4. ${filtroMercado}
-5. ${filtroPartido}
-6. Entrega EXACTAMENTE 3 PRONÓSTICOS FAVORITOS DEL DÍA.
-7. Cada pronóstico debe tener una probabilidad estimada real entre el 70% y el 99% (nunca menos del 70%). Si un partido no alcanza ese nivel de confianza tras auditar bajas, fatiga, calendario y promedios defensivos/ofensivos, descártalo y busca otro.
-8. Analiza únicamente rendimiento colectivo de equipos (nunca props o estadísticas individuales de jugadores).
-
-FORMATO DE RESPUESTA (en español, limpio, directo y sin bloques de código):
-
-CARTELERA AUDITADA - ${fecha.toUpperCase()} (Hora consulta: ${hora} COL)
-
-1. [DEPORTE] Equipo A vs Equipo B
-- Hora de inicio (Colombia): HH:MM AM/PM
-- Pronóstico: [Mercado exacto de equipo o partido]
-- Probabilidad estimada: [XX]% (entre 70% y 99%)
-- Análisis profundo: [Explicación detallada con promedios recientes, eficiencia defensiva/ofensiva, bajas confirmadas, descanso y por qué la línea tiene valor]
-
-2. [DEPORTE] Equipo C vs Equipo D
-- Hora de inicio (Colombia): HH:MM AM/PM
-- Pronóstico: [Mercado exacto de equipo o partido]
-- Probabilidad estimada: [XX]% (entre 70% y 99%)
-- Análisis profundo: [Explicación detallada]
-
-3. [DEPORTE] Equipo E vs Equipo F
-- Hora de inicio (Colombia): HH:MM AM/PM
-- Pronóstico: [Mercado exacto de equipo o partido]
-- Probabilidad estimada: [XX]% (entre 70% y 99%)
-- Análisis profundo: [Explicación detallada]
 `;
 
+// Hora actual exacta en Colombia (UTC-5)
+function getColombiaNow() {
+  return new Date(new Date().toLocaleString("en-US", { timeZone: "America/Bogota" }));
+}
+
+// Búsqueda rápida de lesiones y contexto en vivo
+async function fetchLiveMatchContext(query) {
+  if (!process.env.TAVILY_API_KEY) return "Sin feed externo; analizar con cuotas y tendencias actuales.";
+  try {
+    const res = await fetch("https://api.tavily.com/search", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        api_key: process.env.TAVILY_API_KEY,
+        query,
+        max_results: 4,
+        search_depth: "basic"
+      })
+    });
+    const data = await res.json();
+    return (data.results || []).map(r => `- ${r.title}: ${r.content}`).join("\n");
+  } catch {
+    return "Error consultando noticias en vivo; usar datos base.";
+  }
+}
+
+// Consulta a IA con respaldo automático en Groq si Gemini llega al límite de cuota
+async function runAIWithFallback(userPrompt) {
+  try {
     const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
-      contents: prompt,
-      config: {
-        tools: [{ googleSearch: {} }],
-        temperature: 0.3
-      }
+      model: "gemini-2.5-flash",
+      contents: `${SYSTEM_PROMPT}\n\nDATOS DE PARRILLA Y CONTEXTO:\n${userPrompt}`,
+      config: { responseMimeType: "application/json" }
     });
+    return JSON.parse(response.text);
+  } catch (err) {
+    console.warn("Gemini en límite o error, activando respaldo Groq:", err.message);
+    if (!process.env.GROQ_API_KEY) throw err;
 
-    const textoResultado = response.text || 'No se pudo generar el análisis en este momento.';
+    const groqRes = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${process.env.GROQ_API_KEY}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        model: "llama-3.3-70b-versatile",
+        response_format: { type: "json_object" },
+        messages: [
+          { role: "system", content: SYSTEM_PROMPT },
+          { role: "user", content: userPrompt }
+        ]
+      })
+    });
+    const groqData = await groqRes.json();
+    return JSON.parse(groqData.choices[0].message.content);
+  }
+}
 
-    historialAnalisis.unshift({
-      fecha: `${fecha} ${hora}`,
-      deporte: deporte || 'Todos los deportes',
-      resultado: textoResultado
-    });
-    if (historialAnalisis.length > 10) historialAnalisis.pop();
+// Barrido de los 32 deportes respetando ventana de 3h (y 1h para NBA)
+async function auditAll32Sports() {
+  const nowCol = getColombiaNow();
+  const dateStr = nowCol.toISOString().split("T")[0];
+  const timeStr = nowCol.toTimeString().slice(0, 5);
 
-    res.json({
-      ok: true,
-      pronostico: textoResultado,
-      resultado: textoResultado,
-      analisis: textoResultado
-    });
-  } catch (error) {
-    console.error('Error en /api/pronostico:', error);
-    res.status(500).json({
-      ok: false,
-      error: 'Error al consultar la IA: ' + (error.message || 'Fallo interno del servidor')
-    });
+  let slateSummary = "";
+  if (process.env.ODDS_API_KEY) {
+    try {
+      const oddsRes = await fetch(`https://api.the-odds-api.com/v4/sports/upcoming/odds/?regions=us,eu&markets=h2h,spreads,totals&apiKey=${process.env.ODDS_API_KEY}`);
+      const events = await oddsRes.json();
+
+      const filtered = (Array.isArray(events) ? events : []).filter(ev => {
+        const startCol = new Date(new Date(ev.commence_time).toLocaleString("en-US", { timeZone: "America/Bogota" }));
+        const diffHours = (startCol - nowCol) / (1000 * 60 * 60);
+        const isNBA = ev.sport_key === "basketball_nba";
+        return isNBA ? (diffHours >= 0.4 && diffHours <= 1.5) : (diffHours >= 2.2 && diffHours <= 3.6);
+      });
+
+      slateSummary = JSON.stringify(filtered.slice(0, 30));
+    } catch (e) {
+      console.error("Error leyendo Odds API:", e.message);
+    }
+  }
+
+  const liveInjuries = await fetchLiveMatchContext(
+    `sports injury report lineups fatigue today ${dateStr} NBA football MLB NHL tennis darts`
+  );
+
+  const prompt = `
+Fecha actual Colombia: ${dateStr} | Hora actual Colombia: ${timeStr}
+Catálogo de 32 deportes habilitados: ${SPORTS_32.map(s => `${s.name} (ventana ${s.windowHours}h antes)`).join(", ")}.
+Eventos próximos en ventana de auditoría: ${slateSummary || "Consultar parrilla global activa de hoy en los 32 deportes."}
+Reporte de lesiones y novedades en vivo:
+${liveInjuries}
+
+Analiza toda la parrilla disponible y entrega las 3 mejores jugadas del día (estrictamente entre 80% y 90% de probabilidad real) con su explicación completa.
+`;
+
+  const result = await runAIWithFallback(prompt);
+  const elitePicks = (result.top_3 || [])
+    .filter(j => j.porcentaje_real >= 80 && j.porcentaje_real <= 90)
+    .slice(0, 3);
+
+  dailyTop3Cache = {
+    ultima_actualizacion_col: `${dateStr} ${timeStr} COT`,
+    jugadas: elitePicks
+  };
+  return dailyTop3Cache;
+}
+
+// Ejecutar auditoría cada 30 minutos automáticamente
+setInterval(() => {
+  auditAll32Sports().catch(err => console.error("Error en cron de auditoría:", err.message));
+}, 30 * 60 * 1000);
+
+// Endpoint principal que consume la APK al abrirse
+app.get("/api/top3", async (req, res) => {
+  try {
+    if (!dailyTop3Cache.jugadas.length || req.query.refresh === "true") {
+      await auditAll32Sports();
+    }
+    res.json(dailyTop3Cache);
+  } catch (err) {
+    res.status(500).json({ error: "No se pudo completar la auditoría en este momento.", detalle: err.message });
   }
 });
 
-app.get('/api/images', (req, res) => {
-  res.json(historialAnalisis);
+// Endpoint para explorar un deporte puntual de los 32
+app.post("/api/analizar-deporte", async (req, res) => {
+  try {
+    const { deporte, partido } = req.body;
+    const sportProfile = SPORTS_32.find(s => s.name === deporte || s.key === deporte) || SPORTS_32[0];
+    const nowCol = getColombiaNow();
+    const liveInfo = await fetchLiveMatchContext(`${partido || sportProfile.name} ${sportProfile.queryHint} ${nowCol.toISOString().split("T")[0]}`);
+
+    const prompt = `
+Analiza específicamente: Deporte: ${sportProfile.name} | Evento/Consulta: ${partido || "Toda la jornada de hoy"}.
+Hora Colombia: ${nowCol.toTimeString().slice(0, 5)} (Regla: ${sportProfile.windowHours}h antes).
+Contexto en vivo: ${liveInfo}
+Saca hasta 3 jugadas con probabilidad real estrictamente entre 80% y 90% en cualquier mercado y explica el porqué detallado.
+`;
+    const result = await runAIWithFallback(prompt);
+    result.top_3 = (result.top_3 || []).filter(j => j.porcentaje_real >= 80 && j.porcentaje_real <= 90).slice(0, 3);
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: "Error analizando el deporte.", detalle: err.message });
+  }
 });
 
-app.get('*', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => {
+  console.log(`Servidor multideporte activo en puerto ${PORT}`);
+  auditAll32Sports().catch(() => {});
 });
-
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`Servidor corriendo en el puerto ${PORT}`);
-});
-
