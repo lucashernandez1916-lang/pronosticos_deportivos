@@ -9,7 +9,7 @@
     "@capacitor/android": "^6.1.2",
     "@capacitor/cli": "^6.1.2",
     "@capacitor/core": "^6.1.2",
-    "@google/genai": "^0.1.2",
+    "@google/genai": "*",
     "cors": "^2.8.5",
     "express": "^4.19.2"
   }
