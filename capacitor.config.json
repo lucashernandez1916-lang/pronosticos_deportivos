@@ -1,0 +1,8 @@
+{
+  "appId": "com.mateohernandez.iapro32",
+  "appName": "IA Pro 32 Deportes",
+  "webDir": "public",
+  "server": {
+    "androidScheme": "https"
+  }
+}
