@@ -13,7 +13,7 @@ app.use(express.urlencoded({ extended: true }));
 // 2. ARCHIVOS ESTÁTICOS DE LA INTERFAZ WEB
 app.use(express.static(path.join(__dirname, 'public')));
 
-// 3. FUNCIÓN CENTRAL DE ANÁLISIS CON GOOGLE GEMINI 3.5
+// 3. FUNCIÓN CENTRAL DE ANÁLISIS CON GOOGLE GEMINI 3.5 + BÚSQUEDA EN TIEMPO REAL
 async function generarPronosticoGemini(deporte, mercado) {
   const apiKey = process.env.GEMINI_API_KEY;
 
@@ -24,32 +24,47 @@ async function generarPronosticoGemini(deporte, mercado) {
   const model = process.env.GEMINI_MODEL || 'gemini-3.5-flash';
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
 
-  const prompt = `Eres un analista estadístico deportivo profesional de élite.
-Analiza datos históricos, estado de forma, bajas y tendencias actuales para entregar exactamente 3 jugadas recomendadas de alto valor para hoy en ${deporte} (enfocado en el mercado: ${mercado}).
+  // Fecha actual en hora de Colombia (UTC-5)
+  const fechaHoy = new Date().toLocaleDateString('es-CO', {
+    timeZone: 'America/Bogota',
+    weekday: 'long',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric'
+  });
+
+  const prompt = `Hoy es ${fechaHoy}. Eres un analista estadístico deportivo profesional de élite.
+Usa obligatoriamente la búsqueda en Google para consultar los partidos oficiales REALES que se juegan HOY (${fechaHoy}) en ${deporte}.
+
+REGLAS ESTRICTAS:
+1. PROHIBIDO inventar, suponer o mezclar partidos de otros días. Si hoy no hay 3 partidos oficiales en ${deporte}, incluye únicamente los que realmente se jueguen hoy (o indica "Sin más partidos oficiales hoy" en los espacios restantes).
+2. Incluye la hora aproximada del partido (hora Colombia) y la liga/torneo real.
+3. Enfoca el análisis en el mercado: ${mercado}.
 
 Responde ÚNICAMENTE con un objeto JSON válido, sin bloques de código markdown ni texto adicional, respetando esta estructura exacta:
 {
   "ok": true,
+  "fecha": "${fechaHoy}",
   "deporte": "${deporte}",
   "mercado": "${mercado}",
   "jugadas": [
     {
-      "evento": "Equipo A vs Equipo B",
+      "evento": "Equipo A vs Equipo B (Liga - Hora COL)",
       "seleccion": "Pronóstico exacto",
       "cuota_estimada": "1.85",
-      "analisis": "Explicación estadística breve y contundente"
+      "analisis": "Explicación estadística real basada en actualidad y bajas"
     },
     {
-      "evento": "Equipo C vs Equipo D",
+      "evento": "Equipo C vs Equipo D (Liga - Hora COL)",
       "seleccion": "Pronóstico exacto",
       "cuota_estimada": "1.90",
-      "analisis": "Explicación estadística breve y contundente"
+      "analisis": "Explicación estadística real basada en actualidad y bajas"
     },
     {
-      "evento": "Equipo E vs Equipo F",
+      "evento": "Equipo E vs Equipo F (Liga - Hora COL)",
       "seleccion": "Pronóstico exacto",
       "cuota_estimada": "1.80",
-      "analisis": "Explicación estadística breve y contundente"
+      "analisis": "Explicación estadística real basada en actualidad y bajas"
     }
   ]
 }`;
@@ -63,8 +78,13 @@ Responde ÚNICAMENTE con un objeto JSON válido, sin bloques de código markdown
           parts: [{ text: prompt }]
         }
       ],
+      tools: [
+        {
+          google_search: {}
+        }
+      ],
       generationConfig: {
-        temperature: 0.3,
+        temperature: 0.2,
         responseMimeType: 'application/json'
       }
     })
@@ -92,7 +112,7 @@ const manejarPeticionPronostico = async (req, res) => {
     const deporte = req.body.deporte || req.query.deporte || 'Fútbol';
     const mercado = req.body.mercado || req.query.mercado || 'Ganador / Goles';
 
-    console.log(`[CONSULTA GEMINI 3.5] Deporte: ${deporte} | Mercado: ${mercado}`);
+    console.log(`[CONSULTA GEMINI 3.5 REALTIME] Deporte: ${deporte} | Mercado: ${mercado}`);
     const resultado = await generarPronosticoGemini(deporte, mercado);
 
     return res.status(200).json(resultado);
@@ -114,7 +134,7 @@ app.post('/consultar', manejarPeticionPronostico);
 app.get('/api/health', (req, res) => {
   res.status(200).json({
     ok: true,
-    estado: 'Servidor activo conectado a Gemini 3.5',
+    estado: 'Servidor activo conectado a Gemini 3.5 con búsqueda web',
     modelo: process.env.GEMINI_MODEL || 'gemini-3.5-flash',
     llaveConfigurada: Boolean(process.env.GEMINI_API_KEY)
   });
