@@ -3,7 +3,6 @@ import cors from 'cors';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -15,7 +14,7 @@ app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-// Caché en memoria (30 minutos) para evitar errores 429 en consultas repetidas
+// Caché en memoria (30 minutos)
 const CACHE_TTL_MS = 30 * 60 * 1000;
 const cachePronosticos = new Map();
 
@@ -36,21 +35,45 @@ function guardarEnCache(clave, valor) {
   });
 }
 
-// Soporte para rotación de múltiples llaves GEMINI_API_KEY
-function obtenerApiKeys() {
+// Búsqueda de contexto, lesiones y estadísticas en tiempo real vía DuckDuckGo (sin librerías externas)
+async function buscarContextoDuckDuckGo(consultaTexto) {
+  try {
+    const query = encodeURIComponent(`${consultaTexto} stats injuries lineup news 2026`);
+    const url = `https://html.duckduckgo.com/html/?q=${query}`;
+    const resp = await fetch(url, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+      }
+    });
+    if (!resp.ok) return '';
+    const html = await resp.text();
+    const snippets = [...html.matchAll(/<a class="result__snippet"[^>]*>([\s\S]*?)<\/a>/gi)]
+      .slice(0, 6)
+      .map(m => m[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim())
+      .filter(Boolean);
+    return snippets.length ? snippets.join('\n- ') : '';
+  } catch (err) {
+    console.warn('Aviso DuckDuckGo:', err.message);
+    return '';
+  }
+}
+
+// Rotación de llaves GROQ_API_KEY
+function obtenerGroqKeys() {
   const keys = [
-    process.env.GEMINI_API_KEY,
-    process.env.GEMINI_API_KEY_1,
-    process.env.GEMINI_API_KEY_2,
-    process.env.GEMINI_API_KEY_3
+    process.env.GROQ_API_KEY,
+    process.env.GROQ_API_KEY_1,
+    process.env.GROQ_API_KEY_2,
+    process.env.GROQ_API_KEY_3
   ].filter(Boolean);
   return [...new Set(keys)];
 }
 
-async function consultarGeminiConRespaldo(prompt, usarBusquedaWeb = true) {
-  const apiKeys = obtenerApiKeys();
+// Consulta directa a Groq API con llama-3.1-8b-instant
+async function consultarGroq(systemPrompt, userPrompt) {
+  const apiKeys = obtenerGroqKeys();
   if (apiKeys.length === 0) {
-    const err = new Error('Falta configurar GEMINI_API_KEY en las variables de entorno.');
+    const err = new Error('Falta configurar GROQ_API_KEY en las variables de entorno de Render.');
     err.statusCode = 500;
     throw err;
   }
@@ -58,44 +81,41 @@ async function consultarGeminiConRespaldo(prompt, usarBusquedaWeb = true) {
   let ultimoError = null;
 
   for (const apiKey of apiKeys) {
-    const ai = new GoogleGenAI({ apiKey });
-
-    // Intento 1: con Google Search Grounding (datos, lesiones y cuotas en tiempo real)
-    if (usarBusquedaWeb) {
-      try {
-        const response = await ai.models.generateContent({
-          model: 'gemini-2.5-flash',
-          contents: prompt,
-          config: {
-            tools: [{ googleSearch: {} }]
-          }
-        });
-        if (response?.text) return response.text;
-      } catch (err) {
-        ultimoError = err;
-        const msg = String(err?.message || err);
-        if (!msg.includes('429') && !msg.toLowerCase().includes('quota') && !msg.toLowerCase().includes('tool')) {
-          continue;
-        }
-      }
-    }
-
-    // Intento 2: consulta estándar sin Google Search (respaldo anti-429)
     try {
-      const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents: prompt
+      const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${apiKey}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          model: 'llama-3.1-8b-instant',
+          temperature: 0.3,
+          max_tokens: 1400,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt }
+          ]
+        })
       });
-      if (response?.text) return response.text;
+
+      const data = await response.json();
+      if (!response.ok) {
+        ultimoError = new Error(data?.error?.message || `Error Groq HTTP ${response.status}`);
+        continue;
+      }
+
+      const texto = data?.choices?.[0]?.message?.content;
+      if (texto) return texto;
     } catch (err) {
       ultimoError = err;
     }
   }
 
-  throw ultimoError || new Error('No se pudo obtener respuesta de la API de Gemini.');
+  throw ultimoError || new Error('No se pudo obtener respuesta de Groq.');
 }
 
-// Lógica central de análisis (32 deportes, todos los mercados, filtro estricto 80% - 90%)
+// Motor principal de análisis multideporte (32 deportes | Filtro estricto 80% - 90%)
 async function procesarPronostico(req, res) {
   try {
     const body = req.body || {};
@@ -114,7 +134,6 @@ async function procesarPronostico(req, res) {
       });
     }
 
-    // Candado estricto: mínimo 80%, máximo 90%
     const umbralEfectivo = Math.max(80, Math.min(90, Number(umbral) || 80));
 
     const claveCache = JSON.stringify({
@@ -135,12 +154,15 @@ async function procesarPronostico(req, res) {
       });
     }
 
-    const prompt = [
+    const textoBusqueda = `${deporte} ${partido} ${consulta}`.trim();
+    const contextoWeb = await buscarContextoDuckDuckGo(textoBusqueda);
+
+    const systemPrompt = [
       'Eres un analista profesional de élite en apuestas deportivas multideporte con dominio absoluto de los 32 deportes (fútbol, baloncesto/NBA, tenis, hockey hielo/NHL, béisbol/MLB, fútbol americano/NFL, tenis de mesa, voleibol, balonmano, rugby, dardos, eSports, MMA/boxeo, ciclismo, automovilismo/F1, golf, críquet, fútbol sala, bádminton, waterpolo, snooker, etc.).',
       '',
       'REGLAS ESTRICTAS E INQUEBRANTABLES:',
       '1. CANDADO DE PROBABILIDAD (80% A 90% OBLIGATORIO):',
-      '   - PROHIBIDO recomendar jugadas o pronósticos con probabilidad menor al 80% (nada de 78%, 75% ni inferiores; eso no sirve y queda descartado).',
+      '   - PROHIBIDO recomendar jugadas o pronósticos con probabilidad menor al 80% (nada de 78%, 75% ni inferiores; eso queda descartado).',
       `   - Tu rango operativo de recomendación es ESTRICTAMENTE entre el ${umbralEfectivo}% y el 90% de probabilidad matemática real.`,
       '   - Si una línea o mercado tiene menos del 80%, descártalo automáticamente y busca dentro del mismo partido otro mercado, línea alternativa, hándicap ajustado, cuarto/mitad o prop de jugador que SÍ alcance entre el 80% y el 90%. Si ningún mercado del evento llega al 80%, indícalo claramente como "NO APTO (No alcanza el umbral mínimo del 80%)".',
       '',
@@ -155,14 +177,8 @@ async function procesarPronostico(req, res) {
       '     * Béisbol (MLB) y Hockey (NHL): carreras/goles totales, Run Line / Puck Line, primeras 5 entradas (F5), tiros a puerta, hits y ponches.',
       '     * NFL / Rugby / Combate / Motor y resto de los 32 deportes: todas las estadísticas y mercados oficiales propios de cada disciplina.',
       '',
-      '3. PARTE MÉDICO, LESIONES Y CONTEXTO EN TIEMPO REAL:',
-      '   - Verifica siempre bajas confirmadas, jugadores en duda, suspensiones, fatiga (back-to-back o viajes), rotaciones y clima, explicando cómo impactan en el rendimiento del equipo y de los jugadores clave.',
-      '',
-      `Deporte: ${deporte}`,
-      partido ? `Partido / Evento / Jugador: ${partido}` : '',
-      `Enfoque de mercados: ${mercado}`,
-      `Rango de confianza exigido: ${umbralEfectivo}% - 90%`,
-      consulta ? `Instrucción o consulta específica del usuario: ${consulta}` : '',
+      '3. PARTE MÉDICO, LESIONES Y CONTEXTO:',
+      '   - Verifica bajas confirmadas, jugadores en duda, suspensiones, fatiga (back-to-back o viajes), rotaciones y clima, explicando cómo impactan en el rendimiento del equipo y de los jugadores clave.',
       '',
       'FORMATO DE RESPUESTA OBLIGATORIO (EN ESPAÑOL):',
       '1) TOP 2 A 3 SELECCIONES MULTIMERCADO (únicamente jugadas calificadas entre 80% y 90%, indicando deporte, mercado exacto y línea sugerida).',
@@ -171,9 +187,18 @@ async function procesarPronostico(req, res) {
       '4) ESTADÍSTICAS COMPLETAS Y RACHAS (últimos 10 partidos, ritmo/pace, promedios de goles/puntos, córners, tarjetas, rendimiento individual y duelos directos).',
       '5) DESGLOSE TÁCTICO Y POR PERIODOS/TIEMPOS.',
       '6) NIVEL DE RIESGO Y GESTIÓN DE STAKE.'
+    ].join('\n');
+
+    const userPrompt = [
+      `Deporte: ${deporte}`,
+      partido ? `Partido / Evento / Jugador: ${partido}` : '',
+      `Enfoque de mercados: ${mercado}`,
+      `Rango de confianza exigido: ${umbralEfectivo}% - 90%`,
+      consulta ? `Consulta del usuario: ${consulta}` : '',
+      contextoWeb ? `\nDatos recientes encontrados en la web (DuckDuckGo):\n- ${contextoWeb}` : ''
     ].filter(Boolean).join('\n');
 
-    const texto = await consultarGeminiConRespaldo(prompt, true);
+    const texto = await consultarGroq(systemPrompt, userPrompt);
     guardarEnCache(claveCache, texto);
 
     return res.status(200).json({
@@ -188,60 +213,22 @@ async function procesarPronostico(req, res) {
     return res.status(status).json({
       ok: false,
       error: status === 429
-        ? 'Límite de cuota alcanzado en la API de Gemini (429). Intenta nuevamente en unos minutos.'
+        ? 'Límite de cuota alcanzado en Groq (429). Intenta nuevamente en unos segundos.'
         : 'Error interno al procesar el pronóstico.',
       detalle: err?.message || String(err)
     });
   }
 }
 
-// Rutas POST (todas apuntan al mismo motor para evitar cualquier 404)
+// Rutas POST (todas conectadas al mismo motor para evitar 404)
 app.post('/api/pronostico', procesarPronostico);
 app.post('/api/analizar', procesarPronostico);
 app.post('/analizar', procesarPronostico);
 app.post('/', procesarPronostico);
 
-// Ruta de verificación de salud del servidor
+// Verificación de salud
 app.get('/health', (req, res) => {
-  return res.status(200).json({ ok: true, estado: 'Servidor multideporte activo' });
-});
-
-// Ruta GET /api/images
-app.get('/api/images', (req, res) => {
-  try {
-    const imagesDir = path.join(__dirname, 'images');
-    const publicDir = path.join(__dirname, 'public');
-    const exts = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
-    const results = [];
-
-    const scanDir = (dirPath, urlPrefix) => {
-      if (!fs.existsSync(dirPath)) return;
-      for (const file of fs.readdirSync(dirPath)) {
-        const ext = path.extname(file).toLowerCase();
-        if (exts.has(ext)) {
-          results.push({
-            name: file,
-            url: `${urlPrefix}/${encodeURIComponent(file)}`
-          });
-        }
-      }
-    };
-
-    scanDir(imagesDir, '/images');
-    scanDir(path.join(publicDir, 'images'), '/images');
-
-    return res.status(200).json({
-      ok: true,
-      images: results
-    });
-  } catch (err) {
-    console.error('Error en /api/images:', err);
-    return res.status(500).json({
-      ok: false,
-      images: [],
-      error: err?.message || String(err)
-    });
-  }
+  return res.status(200).json({ ok: true, estado: 'Servidor multideporte Groq activo' });
 });
 
 // Archivos estáticos (public e images)
@@ -255,13 +242,30 @@ if (fs.existsSync(imagesDir)) {
   app.use('/images', express.static(imagesDir));
 }
 
-// Ruta principal GET / (sirve index.html si existe, o confirma que está vivo sin dar 404)
+// Ruta principal GET /
 app.get('/', (req, res) => {
   const indexInPublic = path.join(publicDir, 'index.html');
   const indexInRoot = path.join(__dirname, 'index.html');
 
-  if (fs.existsSync(indexInPublic)) {
-    return res.sendFile(indexInPublic);
+  if (fs.existsSync(indexInPublic)) return res.sendFile(indexInPublic);
+  if (fs.existsSync(indexInRoot)) return res.sendFile(indexInRoot);
+  return res.status(200).send('Servidor multideporte Groq + DuckDuckGo activo (80%-90%).');
+});
+
+// Manejador final compatible con Express 4 y Express 5
+app.use((req, res) => {
+  if (req.method === 'GET' && !req.path.startsWith('/api')) {
+    const indexInPublic = path.join(publicDir, 'index.html');
+    const indexInRoot = path.join(__dirname, 'index.html');
+    if (fs.existsSync(indexInPublic)) return res.sendFile(indexInPublic);
+    if (fs.existsSync(indexInRoot)) return res.sendFile(indexInRoot);
   }
-  if (fs.existsSync(indexInRoot)) {
-    return res.send
+  return res.status(404).json({
+    ok: false,
+    error: `Ruta no encontrada: ${req.method} ${req.originalUrl}`
+  });
+});
+
+app.listen(PORT, () => {
+  console.log(`Servidor multideporte Groq activo en puerto ${PORT}`);
+});
