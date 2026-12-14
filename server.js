@@ -74,7 +74,7 @@ const obtenerTiempoColombia = () => {
   const fechaISO = ahora.toLocaleDateString('en-CA', {
     timeZone: 'America/Bogota'
   }); // YYYY-MM-DD
-  const fechaCompacta = fechaISO.replace(/-/g, ''); // YYYYMMDD para ESPN
+  const fechaCompacta = fechaISO.replace(/-/g, ''); // YYYYMMDD
   const horaCol = ahora.toLocaleTimeString('es-CO', {
     timeZone: 'America/Bogota',
     hour: '2-digit',
@@ -84,12 +84,11 @@ const obtenerTiempoColombia = () => {
   return { fechaTexto, fechaISO, fechaCompacta, horaCol };
 };
 
-// 4. EXTRACTOR EN VIVO DE CARTELERAS REALES (ESPN + THESPORTSDB)
+// 4. EXTRACTOR EN VIVO DE CARTELERAS REALES (GRATUITO Y SIN CUOTA DE GEMINI)
 async function obtenerCarteleraRealDelDia(fechaISO, fechaCompacta, deporteFiltro) {
   const eventosReales = [];
   const esMulti = /multi|todos|32/i.test(deporteFiltro);
 
-  // Endpoints públicos en vivo sin API Key (carteleras reales por fecha exacta)
   const fuentesESPN = [
     { nombre: 'Fútbol (Colombia Primera A)', url: `https://site.api.espn.com/apis/site/v2/sports/soccer/col.1/scoreboard?dates=${fechaCompacta}`, tag: 'fútbol' },
     { nombre: 'Fútbol (Premier League)', url: `https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard?dates=${fechaCompacta}`, tag: 'fútbol' },
@@ -113,7 +112,6 @@ async function obtenerCarteleraRealDelDia(fechaISO, fechaCompacta, deporteFiltro
     ? fuentesESPN
     : fuentesESPN.filter(f => deporteFiltro.toLowerCase().includes(f.tag));
 
-  // Consulta paralela rápida (máximo 8 segundos por feed)
   const promesasESPN = fuentesFiltradas.map(async (fuente) => {
     try {
       const controller = new AbortController();
@@ -130,7 +128,7 @@ async function obtenerCarteleraRealDelDia(fechaISO, fechaCompacta, deporteFiltro
         if (!fechaEvento) continue;
 
         const fechaEvCol = fechaEvento.toLocaleDateString('en-CA', { timeZone: 'America/Bogota' });
-        if (fechaEvCol !== fechaISO) continue; // Candado estricto: solo eventos del día en hora Colombia
+        if (fechaEvCol !== fechaISO) continue;
 
         const horaEvCol = fechaEvento.toLocaleTimeString('es-CO', {
           timeZone: 'America/Bogota',
@@ -145,12 +143,9 @@ async function obtenerCarteleraRealDelDia(fechaISO, fechaCompacta, deporteFiltro
           `[${fuente.nombre}] ${nombreEvento} | Fecha: ${fechaEvCol} | Hora COL: ${horaEvCol} | Estado: ${estado}`
         );
       }
-    } catch (_) {
-      // Ignora silenciosamente si una liga no tiene jornada hoy
-    }
+    } catch (_) {}
   });
 
-  // Consulta adicional a TheSportsDB (cubre voleibol, balonmano, rugby, dardos, snooker, etc.)
   const promesaSportsDB = (async () => {
     try {
       const controller = new AbortController();
@@ -173,17 +168,15 @@ async function obtenerCarteleraRealDelDia(fechaISO, fechaCompacta, deporteFiltro
           `[${dep} - ${liga}] ${ev.strEvent} | Fecha: ${fechaISO} | Hora ref: ${hora} | Estado: ${estado}`
         );
       }
-    } catch (_) {
-      // Continúa si TheSportsDB no responde
-    }
+    } catch (_) {}
   })();
 
   await Promise.all([...promesasESPN, promesaSportsDB]);
   return eventosReales;
 }
 
-// 5. MOTOR CUANTITATIVO GEMINI CON DATOS REALES + FASTSCORE/FLASHSCORE
-async function llamarGeminiConVerificacionReal(deporte, mercado) {
+// 5. MOTOR GEMINI CON RESPALDO AUTOMÁTICO ANTI-429 SOBRE CARTELERA REAL
+async function llamarGeminiConRespaldo(deporte, mercado, partidosVerificados = null, usarGoogleSearch = true) {
   const keys = getApiKeys();
 
   if (keys.length === 0) {
@@ -192,14 +185,16 @@ async function llamarGeminiConVerificacionReal(deporte, mercado) {
 
   const { fechaTexto, fechaISO, fechaCompacta, horaCol } = obtenerTiempoColombia();
 
-  // Paso 1: Descarga la cartelera oficial real del día desde los feeds deportivos
-  console.log(`[FEED EN VIVO] Descargando cartelera real para ${fechaISO} (${deporte})...`);
-  const partidosVerificados = await obtenerCarteleraRealDelDia(fechaISO, fechaCompacta, deporte);
-  console.log(`[FEED EN VIVO] Total partidos reales capturados hoy ${fechaISO}: ${partidosVerificados.length}`);
+  // Descarga la cartelera real una sola vez antes de probar las llaves
+  if (partidosVerificados === null) {
+    console.log(`[FEED EN VIVO] Descargando cartelera real para ${fechaISO} (${deporte})...`);
+    partidosVerificados = await obtenerCarteleraRealDelDia(fechaISO, fechaCompacta, deporte);
+    console.log(`[FEED EN VIVO] Partidos reales capturados hoy ${fechaISO}: ${partidosVerificados.length}`);
+  }
 
   const bloqueCarteleraReal = partidosVerificados.length > 0
-    ? `CARTELERA OFICIAL REAL VERIFICADA EN VIVO PARA HOY (${fechaISO}) — USA ESTA LISTA COMO BASE PRINCIPAL:\n${partidosVerificados.join('\n')}`
-    : `AVISO DEL FEED EN VIVO: Las ligas principales en el feed directo no reportan partidos pendientes o activos en este instante para ${fechaISO}. Debes verificar en FastScore / Flashscore si hay torneos secundarios, tenis, tenis de mesa, eSports o ligas menores jugándose hoy ${fechaISO}.`;
+    ? `CARTELERA OFICIAL REAL VERIFICADA PARA HOY (${fechaISO}) DESDE FEEDS EN VIVO — USA EXCLUSIVAMENTE ESTOS PARTIDOS COMO BASE:\n${partidosVerificados.join('\n')}`
+    : `AVISO DEL FEED EN VIVO: No se detectaron partidos pendientes en los feeds directos para ${fechaISO} a esta hora (${horaCol} COL). Si no hay eventos verificables hoy, devuelve "jugadas": [] vacío sin inventar partidos.`;
 
   const esMultideporte = /multi|todos|32/i.test(deporte);
   const alcanceDeportivo = esMultideporte
@@ -217,27 +212,30 @@ async function llamarGeminiConVerificacionReal(deporte, mercado) {
   6. Totales por Mitad / Periodo / Cuarto / Set.`
     : `MERCADO PRIORITARIO: "${mercado}", evaluando tanto "Under del Partido" (total combinado) como "Under de Equipo" (anotación de un solo equipo) y sus líneas protegidas.`;
 
+  const instruccionFuente = usarGoogleSearch
+    ? `Complementa la cartelera verificada consultando Google Search ("site:fastscore.com", "site:flashscore.com", "site:sofascore.com") para revisar bajas y estadísticas del día ${fechaISO}.`
+    : `MODO ANÁLISIS DIRECTO (SIN CUOTA DE BÚSQUEDA WEB): Analiza estrictamente los partidos listados arriba en la CARTELERA OFICIAL REAL VERIFICADA usando tu base de conocimiento estadístico de promedios de goles/puntos, ritmo de juego y defensa. PROHIBIDO agregar partidos que no estén en esa lista real.`;
+
   const prompt = `FECHA OFICIAL DE AUDITORÍA: ${fechaTexto} (${fechaISO}).
 HORA ACTUAL EN COLOMBIA (UTC-5): ${horaCol}.
 
-Eres un auditor estadístico deportivo cuantitativo de élite conectado a feeds deportivos en vivo y portales de marcadores (FastScore, Flashscore, SofaScore).
+Eres un analista estadístico deportivo cuantitativo de élite.
 
 ${bloqueCarteleraReal}
 
-REGLA DE ORO — CANDADO ESTRICTO DE FECHA (${fechaISO}) Y CONEXIÓN FASTSCORE / FLASHSCORE:
-1. Prioriza los encuentros listados arriba en la "CARTELERA OFICIAL REAL VERIFICADA" (que ya fueron extraídos en tiempo real para hoy ${fechaISO}) y complementa buscando en Google con consultas dirigidas a portales en vivo ("site:fastscore.com", "site:flashscore.com", "site:sofascore.com") para revisar los demás deportes de la lista de 32 y verificar bajas de última hora, alineaciones y rachas.
-2. Verifica que el partido esté programado para HOY ${fechaISO} (y preferiblemente que aún no haya finalizado si la hora actual es ${horaCol} COL, o indica claramente su estado real).
-3. PROHIBICIÓN ABSOLUTA: Jamás inventes partidos, equipos, ligas ni horarios. Si un encuentro no existe hoy ${fechaISO}, descártalo. Si no hay suficientes partidos reales hoy que superen el 80%-90% de probabilidad, devuelve únicamente los que sí cumplan o deja "jugadas": [] vacío explicando la situación real en "nota_auditoria".
+INSTRUCCIONES DE AUDITORÍA Y CANDADO DE FECHA (${fechaISO}):
+1. ${instruccionFuente}
+2. PROHIBICIÓN ABSOLUTA: Nunca inventes partidos, equipos ni horarios. Si no hay partidos reales disponibles hoy ${fechaISO} o ninguno cumple con el filtro del 80%-90%, devuelve "jugadas": [] vacío y explica claramente el estado de la jornada en "nota_auditoria".
 
 ALCANCE DE BARRIDO (00:00 A 23:59 HORA COLOMBIA):
 ${alcanceDeportivo}
 
 CATEGORÍAS DE MERCADOS PERMITIDAS (PROHIBIDO JUGADORES):
 ${alcanceMercados}
-- RESTRICCIÓN: Solo mercados de equipo o partido completo. Prohibido incluir apuestas o props individuales de jugadores.
+- RESTRICCIÓN: Solo mercados de equipo o partido completo. Prohibido incluir apuestas individuales de jugadores.
 
 FILTRO DE ALTA PROBABILIDAD (80% - 90%):
-- Selecciona ÚNICAMENTE entre 1 y 5 jugadas élite reales de HOY (${fechaISO}) cuya probabilidad estadística calculada esté entre el 80% y el 90% (cuotas protegidas entre 1.40 y 1.85).
+- Selecciona ÚNICAMENTE entre 1 y 5 jugadas reales de HOY (${fechaISO}) cuya probabilidad estadística calculada esté entre el 80% y el 90% (cuotas protegidas entre 1.40 y 1.85).
 - Separa sin ambigüedad "Under del Partido" de "Under de Equipo".
 
 FORMATO DE SALIDA (JSON PURO SIN MARKDOWN):
@@ -245,11 +243,11 @@ FORMATO DE SALIDA (JSON PURO SIN MARKDOWN):
   "ok": true,
   "fecha_verificada": "${fechaTexto} (${fechaISO})",
   "hora_consulta_col": "${horaCol}",
-  "fuentes_conectadas": "Feeds Deportivos En Vivo (ESPN + TheSportsDB) + Auditoría FastScore/Flashscore",
+  "modo_motor": "${usarGoogleSearch ? 'Híbrido (Feeds En Vivo + Google Search FastScore)' : 'Respaldo Directo (Feeds En Vivo + Base Estadística)'}",
   "partidos_reales_detectados": ${partidosVerificados.length},
   "modo": "${esMultideporte ? 'Multideportes (32 disciplinas)' : deporte}",
   "mercado_solicitado": "${mercado}",
-  "nota_auditoria": "Resumen real del barrido hoy ${fechaISO} (00:00 a 23:59 COL) y estado de la jornada",
+  "nota_auditoria": "Resumen real del barrido hoy ${fechaISO} (00:00 a 23:59 COL)",
   "jugadas": [
     {
       "deporte": "Nombre exacto del deporte",
@@ -260,7 +258,7 @@ FORMATO DE SALIDA (JSON PURO SIN MARKDOWN):
       "seleccion": "Pronóstico exacto y línea protegida",
       "cuota_estimada": "1.65",
       "probabilidad_estadistica": "86%",
-      "analisis": "Justificación cuantitativa real basada en xG/Pace, defensa, bajas confirmadas y racha."
+      "analisis": "Justificación cuantitativa real basada en promedios de anotación, ritmo, defensa y racha."
     }
   ]
 }`;
@@ -273,13 +271,16 @@ FORMATO DE SALIDA (JSON PURO SIN MARKDOWN):
 
     const payload = {
       contents: [{ parts: [{ text: prompt }] }],
-      tools: [{ google_search: {} }],
       generationConfig: {
         temperature: 0.0,
         maxOutputTokens: 8192,
         responseMimeType: 'application/json'
       }
     };
+
+    if (usarGoogleSearch) {
+      payload.tools = [{ google_search: {} }];
+    }
 
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 150000);
@@ -294,7 +295,7 @@ FORMATO DE SALIDA (JSON PURO SIN MARKDOWN):
       clearTimeout(timeoutId);
 
       if (response.status === 429) {
-        console.warn(`[QUOTA 429] Llave #${i + 1} agotada. Rotando...`);
+        console.warn(`[QUOTA 429] Llave #${i + 1} agotada (search=${usarGoogleSearch}). Probando siguiente...`);
         continue;
       }
 
@@ -305,9 +306,7 @@ FORMATO DE SALIDA (JSON PURO SIN MARKDOWN):
       }
 
       const data = await response.json();
-      const candidato = data?.candidates?.[0];
-      const textoRespuesta = candidato?.content?.parts?.[0]?.text;
-      const usoBusqueda = candidato?.groundingMetadata?.webSearchQueries;
+      const textoRespuesta = data?.candidates?.[0]?.content?.parts?.[0]?.text;
 
       if (!textoRespuesta) {
         console.warn(`[VACÍO] Llave #${i + 1} sin respuesta.`);
@@ -317,7 +316,6 @@ FORMATO DE SALIDA (JSON PURO SIN MARKDOWN):
       const jsonLimpio = textoRespuesta.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
       const resultadoParseado = JSON.parse(jsonLimpio);
 
-      // Filtro de seguridad final: descarta cualquier jugada sin la fecha exacta de hoy
       if (Array.isArray(resultadoParseado.jugadas)) {
         resultadoParseado.jugadas = resultadoParseado.jugadas.filter(j => {
           if (!j.fecha_partido) return true;
@@ -325,7 +323,6 @@ FORMATO DE SALIDA (JSON PURO SIN MARKDOWN):
         });
       }
 
-      resultadoParseado.busqueda_web_activa = Boolean(usoBusqueda && usoBusqueda.length > 0);
       return resultadoParseado;
     } catch (error) {
       clearTimeout(timeoutId);
@@ -333,7 +330,13 @@ FORMATO DE SALIDA (JSON PURO SIN MARKDOWN):
     }
   }
 
-  throw new Error('Cuota de búsqueda en vivo agotada (429) en las llaves configuradas. No se generan pronósticos sin verificación en vivo.');
+  // Si todas las llaves agotaron la cuota de Google Search (429), activa respaldo sin búsqueda sobre la cartelera real ya descargada
+  if (usarGoogleSearch) {
+    console.warn('[RESPALDO ANTI-429] Cuota de Google Search agotada. Analizando cartelera real en modo directo...');
+    return llamarGeminiConRespaldo(deporte, mercado, partidosVerificados, false);
+  }
+
+  throw new Error('Todas las llaves de API superaron la cuota total (429) incluso sin búsqueda web. Espera el reinicio diario o agrega otra llave en Render.');
 }
 
 // 6. RUTAS DE LA API CON CACHÉ EN MEMORIA (30 MINUTOS)
@@ -351,13 +354,13 @@ const manejarPeticionPronostico = async (req, res) => {
     if (cache.has(cacheKey)) {
       const entradaCache = cache.get(cacheKey);
       if (ahora < entradaCache.expiresAt) {
-        console.log(`[CACHÉ HIT] Sirviendo auditoría híbrida del ${fechaISO}: ${deporte}`);
+        console.log(`[CACHÉ HIT] Sirviendo auditoría del ${fechaISO}: ${deporte}`);
         return res.status(200).json(entradaCache.data);
       }
     }
 
-    console.log(`[AUDITORÍA HÍBRIDA EN VIVO ${fechaISO}] Alcance: ${deporte} | Categorías: ${mercado}`);
-    const resultado = await llamarGeminiConVerificacionReal(deporte, mercado);
+    console.log(`[AUDITORÍA INICIADA ${fechaISO}] Alcance: ${deporte} | Categorías: ${mercado}`);
+    const resultado = await llamarGeminiConRespaldo(deporte, mercado, null, true);
 
     cache.set(cacheKey, {
       expiresAt: ahora + 30 * 60 * 1000,
@@ -369,7 +372,7 @@ const manejarPeticionPronostico = async (req, res) => {
     console.error('[ERROR FINAL]:', error.message);
     return res.status(500).json({
       ok: false,
-      error: error.message || 'Error al generar pronóstico verificado'
+      error: error.message || 'Error al generar pronóstico'
     });
   }
 };
@@ -384,7 +387,7 @@ app.get('/api/health', (req, res) => {
   const { fechaTexto, fechaISO, horaCol } = obtenerTiempoColombia();
   res.status(200).json({
     ok: true,
-    estado: 'Servidor híbrido en vivo activo (Feeds Deportivos + FastScore/Flashscore + Gemini)',
+    estado: 'Servidor activo con respaldo automático anti-429 sobre cartelera real',
     fechaColombia: `${fechaTexto} (${fechaISO})`,
     horaColombia: horaCol,
     modelo: process.env.GEMINI_MODEL || 'gemini-3.5-flash',
@@ -408,7 +411,7 @@ app.get('*', (req, res) => {
 
 // 10. ARRANQUE DEL SERVIDOR CON TIMEOUT EXTENDIDO (3 MINUTOS)
 const server = app.listen(PORT, '0.0.0.0', () => {
-  console.log(`Servidor híbrido corriendo en puerto ${PORT} | Feeds en vivo + FastScore/Flashscore activos`);
+  console.log(`Servidor corriendo en puerto ${PORT} | Respaldo anti-429 + Feeds en vivo activos`);
 });
 
 server.timeout = 180000;
