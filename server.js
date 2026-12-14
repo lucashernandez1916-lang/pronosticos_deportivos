@@ -1,114 +1,106 @@
-const express = require("express");
+const express = require('express');
 const app = express();
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-const GROQ_API_KEY = (process.env.GROQ_API_KEY || "").trim();
-const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
-const MODELO_GROQ = "llama-3.3-70b-versatile";
+const GROQ_API_KEY = process.env.GROQ_API_KEY;
 
-// Memoria temporal por usuario (guarda los últimos 8 mensajes de cada chat)
-const historialConversaciones = {};
+// Prompt enfocado en pronósticos deportivos (equipos, Unders, córners, tarjetas y hándicaps)
+const SYSTEM_PROMPT = `Eres un analista profesional de apuestas deportivas. 
+Responde por WhatsApp de forma directa, clara y concisa.
+Enfócate EXCLUSIVAMENTE en estadísticas de equipos, mercados de Under de equipo o Under del partido, córners, tarjetas y hándicaps protegidos. Nunca analices mercados individuales de jugadores.
+Usa viñetas cortas y entrega probabilidades o recomendaciones concretas sin relleno.`;
 
-const SYSTEM_PROMPT = `Eres un analista profesional experto en estadísticas deportivas enfocado exclusivamente en mercados de Under de equipos, Under de partido, córners, tarjetas y hándicaps protegidos across NBA, fútbol, NHL, MLB, NFL, tenis, voleibol y rugby.
-Reglas clave:
-- Enfócate únicamente en estadísticas de equipos y partidos (nunca en props de jugadores).
-- Sé directo, claro, con datos concretos y sin relleno innecesario.
-- Responde siempre en español.`;
+// Consulta automáticamente los modelos activos en tu cuenta de Groq para no adivinar
+async function obtenerModeloActivo() {
+  const res = await fetch('https://api.groq.com/openai/v1/models', {
+    headers: {
+      'Authorization': `Bearer ${GROQ_API_KEY}`
+    }
+  });
 
-// Función principal que procesa los mensajes entrantes de WhatsApp (AutoResponder / WhatAuto)
-async function procesarWebhook(req, res) {
+  if (!res.ok) {
+    throw new Error(`Error consultando modelos de Groq: ${res.status}`);
+  }
+
+  const data = await res.json();
+  const activos = (data.data || [])
+    .map(m => m.id)
+    .filter(id => !id.includes('whisper') && !id.includes('guard') && !id.includes('vision'));
+
+  // Orden de preferencia entre los modelos que SÍ están encendidos en Groq
+  const preferencias = [
+    'llama-3.3-70b-versatile',
+    'llama-3.1-8b-instant',
+    'llama3-70b-8192',
+    'llama3-8b-8192',
+    'mixtral-8x7b-32768',
+    'gemma2-9b-it'
+  ];
+
+  for (const pref of preferencias) {
+    if (activos.includes(pref)) return pref;
+  }
+
+  if (activos.length > 0) return activos[0];
+  throw new Error('No se encontraron modelos de texto activos en esta cuenta de Groq.');
+}
+
+app.get('/', (req, res) => {
+  res.send('Servidor de Pronósticos Deportivos activo y conectado.');
+});
+
+// Ruta Webhook para WhatsAuto
+app.post('/', async (req, res) => {
   try {
-    const data = req.body || {};
-    const query = data.query || {};
-    const mensajeUsuario = query.message || data.message || "";
-    const remitente = query.sender || data.sender || "usuario_general";
+    const mensajeUsuario = req.body.message || req.body.mensaje || req.body.text;
 
-    if (!mensajeUsuario || !mensajeUsuario.trim()) {
-      return res.json({ replies: [] });
+    if (!mensajeUsuario) {
+      return res.json({ reply: 'Envíame el partido o los equipos que quieres analizar.' });
     }
 
     if (!GROQ_API_KEY) {
-      return res.json({
-        replies: [{ message: "⚠️ Falta configurar la variable GROQ_API_KEY en Render." }]
-      });
+      return res.json({ reply: 'Error: Falta configurar GROQ_API_KEY en Render.' });
     }
 
-    if (!historialConversaciones[remitente]) {
-      historialConversaciones[remitente] = [];
-    }
+    const modelo = await obtenerModeloActivo();
 
-    historialConversaciones[remitente].push({
-      role: "user",
-      content: mensajeUsuario.trim()
-    });
-
-    // Mantener solo los últimos 8 mensajes para mayor velocidad y ahorro de tokens
-    if (historialConversaciones[remitente].length > 8) {
-      historialConversaciones[remitente] = historialConversaciones[remitente].slice(-8);
-    }
-
-    const mensajesEnvio = [
-      { role: "system", content: SYSTEM_PROMPT },
-      ...historialConversaciones[remitente]
-    ];
-
-    const response = await fetch(GROQ_URL, {
-      method: "POST",
+    const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
       headers: {
-        "Authorization": `Bearer ${GROQ_API_KEY}`,
-        "Content-Type": "application/json"
+        'Authorization': `Bearer ${GROQ_API_KEY}`,
+        'Content-Type': 'application/json'
       },
       body: JSON.stringify({
-        model: MODELO_GROQ,
-        messages: mensajesEnvio,
-        temperature: 0.3,
-        max_tokens: 1024
+        model: modelo,
+        messages: [
+          { role: 'system', content: SYSTEM_PROMPT },
+          { role: 'user', content: mensajeUsuario }
+        ],
+        temperature: 0.4,
+        max_tokens: 700
       })
     });
 
-    const resultado = await response.json();
+    const data = await response.json();
 
     if (!response.ok) {
-      const errorMsg = resultado.error?.message || "Error desconocido en Groq";
-      return res.json({
-        replies: [{ message: `⚠️ Error de Groq: ${errorMsg}` }]
-      });
+      const detalle = data.error?.message || JSON.stringify(data);
+      return res.json({ reply: `Error de Groq (${modelo}): ${detalle}` });
     }
 
-    const respuestaIA = resultado.choices[0].message.content.trim();
+    const respuestaBot = data.choices?.[0]?.message?.content?.trim() || 'No pude generar el análisis.';
+    
+    // Formato exacto que exige WhatsAuto
+    return res.json({ reply: respuestaBot });
 
-    historialConversaciones[remitente].push({
-      role: "assistant",
-      content: respuestaIA
-    });
-
-    return res.json({
-      replies: [{ message: respuestaIA }]
-    });
   } catch (error) {
-    return res.json({
-      replies: [{ message: `⚠️ Error en el servidor: ${error.message}` }]
-    });
+    return res.json({ reply: `Fallo en el servidor: ${error.message}` });
   }
-}
-
-// Ruta de verificación de estado (para UptimeRobot y probar en el navegador)
-app.get("/", (req, res) => {
-  res.json({
-    status: "online",
-    motor: MODELO_GROQ,
-    api_configurada: Boolean(GROQ_API_KEY)
-  });
 });
-
-// Acepta peticiones POST tanto en la raíz "/" como en "/webhook" para emparejarse automático
-app.post("/", procesarWebhook);
-app.post("/webhook", procesarWebhook);
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, "0.0.0.0", () => {
-  console.log(`Servidor activo en puerto ${PORT} conectado a ${MODELO_GROQ}`);
+app.listen(PORT, () => {
+  console.log(`Servidor corriendo en puerto ${PORT}`);
 });
-
