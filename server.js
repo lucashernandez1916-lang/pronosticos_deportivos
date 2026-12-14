@@ -13,6 +13,7 @@ const PORT = process.env.PORT || 10000;
 
 app.use(cors());
 app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
 
 // Caché en memoria (30 minutos) para evitar errores 429 en consultas repetidas
 const CACHE_TTL_MS = 30 * 60 * 1000;
@@ -94,27 +95,17 @@ async function consultarGeminiConRespaldo(prompt, usarBusquedaWeb = true) {
   throw ultimoError || new Error('No se pudo obtener respuesta de la API de Gemini.');
 }
 
-// 1. Servir archivos estáticos desde 'public' (y carpeta de imágenes si existe)
-const publicDir = path.join(__dirname, 'public');
-if (fs.existsSync(publicDir)) {
-  app.use(express.static(publicDir));
-}
-
-const imagesDir = path.join(__dirname, 'images');
-if (fs.existsSync(imagesDir)) {
-  app.use('/images', express.static(imagesDir));
-}
-
-// 2. Endpoint POST /api/pronostico (análisis multideporte 32 deportes, todos los mercados, filtro estricto 80%-90%)
-app.post('/api/pronostico', async (req, res) => {
+// Lógica central de análisis (32 deportes, todos los mercados, filtro estricto 80% - 90%)
+async function procesarPronostico(req, res) {
   try {
-    const {
-      deporte = 'Multideporte (32 disciplinas)',
-      partido = '',
-      mercado = 'Todos los mercados (Over/Under, Hándicap, Jugadores, Córners, Tarjetas, Periodos)',
-      consulta = '',
-      umbral = 80
-    } = req.body || {};
+    const body = req.body || {};
+    const query = req.query || {};
+
+    const deporte = String(body.deporte || query.deporte || 'Multideporte (32 disciplinas)');
+    const partido = String(body.partido || body.evento || query.partido || '');
+    const mercado = String(body.mercado || query.mercado || 'Todos los mercados (Over/Under, Hándicap, Jugadores, Córners, Tarjetas, Periodos)');
+    const consulta = String(body.consulta || body.mensaje || body.message || body.prompt || query.consulta || '');
+    const umbral = body.umbral || query.umbral || 80;
 
     if (!partido && !consulta) {
       return res.status(400).json({
@@ -123,7 +114,7 @@ app.post('/api/pronostico', async (req, res) => {
       });
     }
 
-    // Forzamos que el umbral mínimo nunca baje de 80%
+    // Candado estricto: mínimo 80%, máximo 90%
     const umbralEfectivo = Math.max(80, Math.min(90, Number(umbral) || 80));
 
     const claveCache = JSON.stringify({
@@ -139,7 +130,8 @@ app.post('/api/pronostico', async (req, res) => {
       return res.status(200).json({
         ok: true,
         cached: true,
-        respuesta: enCache
+        respuesta: enCache,
+        replies: [{ message: enCache }]
       });
     }
 
@@ -187,10 +179,11 @@ app.post('/api/pronostico', async (req, res) => {
     return res.status(200).json({
       ok: true,
       cached: false,
-      respuesta: texto
+      respuesta: texto,
+      replies: [{ message: texto }]
     });
   } catch (err) {
-    console.error('Error en /api/pronostico:', err);
+    console.error('Error en pronóstico:', err);
     const status = err?.statusCode || (String(err?.message || '').includes('429') ? 429 : 500);
     return res.status(status).json({
       ok: false,
@@ -200,11 +193,24 @@ app.post('/api/pronostico', async (req, res) => {
       detalle: err?.message || String(err)
     });
   }
+}
+
+// Rutas POST (todas apuntan al mismo motor para evitar cualquier 404)
+app.post('/api/pronostico', procesarPronostico);
+app.post('/api/analizar', procesarPronostico);
+app.post('/analizar', procesarPronostico);
+app.post('/', procesarPronostico);
+
+// Ruta de verificación de salud del servidor
+app.get('/health', (req, res) => {
+  return res.status(200).json({ ok: true, estado: 'Servidor multideporte activo' });
 });
 
-// 3. Endpoint GET /api/images
+// Ruta GET /api/images
 app.get('/api/images', (req, res) => {
   try {
+    const imagesDir = path.join(__dirname, 'images');
+    const publicDir = path.join(__dirname, 'public');
     const exts = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
     const results = [];
 
@@ -238,16 +244,19 @@ app.get('/api/images', (req, res) => {
   }
 });
 
-// 4. Respuesta JSON 404 para cualquier otra ruta /api/*
-app.use('/api', (req, res) => {
-  return res.status(404).json({
-    ok: false,
-    error: `Ruta API no encontrada: ${req.method} ${req.originalUrl}`
-  });
-});
+// Archivos estáticos (public e images)
+const publicDir = path.join(__dirname, 'public');
+if (fs.existsSync(publicDir)) {
+  app.use(express.static(publicDir));
+}
 
-// 5. Fallback SPA hacia index.html únicamente para rutas que NO son /api/*
-app.get('*', (req, res) => {
+const imagesDir = path.join(__dirname, 'images');
+if (fs.existsSync(imagesDir)) {
+  app.use('/images', express.static(imagesDir));
+}
+
+// Ruta principal GET / (sirve index.html si existe, o confirma que está vivo sin dar 404)
+app.get('/', (req, res) => {
   const indexInPublic = path.join(publicDir, 'index.html');
   const indexInRoot = path.join(__dirname, 'index.html');
 
@@ -255,11 +264,4 @@ app.get('*', (req, res) => {
     return res.sendFile(indexInPublic);
   }
   if (fs.existsSync(indexInRoot)) {
-    return res.sendFile(indexInRoot);
-  }
-  return res.status(404).send('index.html no encontrado');
-});
-
-app.listen(PORT, () => {
-  console.log(`Servidor multideporte activo en puerto ${PORT}`);
-});
+    return res.send
