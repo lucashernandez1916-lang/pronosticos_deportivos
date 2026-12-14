@@ -4,43 +4,67 @@ app.use(express.json());
 
 const GROQ_API_KEY = process.env.GROQ_API_KEY;
 
-async function buscarEnDuckDuckGo(consulta) {
-  try {
-    const query = encodeURIComponent(`${consulta} estadisticas ultimos partidos lesionados bajas hoy`);
-    const url = `https://html.duckduckgo.com/html/?q=${query}`;
+// 1. Buscador web en vivo con respaldo automático (sin dependencias externas)
+async function buscarEnVivo(consulta) {
+  const intentarBusqueda = async (termino) => {
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 7000);
 
-    const response = await fetch(url, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-        'Accept-Language': 'es-ES,es;q=0.9,en;q=0.8'
+      const query = encodeURIComponent(termino);
+      const url = `https://lite.duckduckgo.com/lite/?q=${query}`;
+
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Accept-Language': 'es-CO,es;q=0.9,en;q=0.8'
+        },
+        body: `q=${query}`,
+        signal: controller.signal
+      });
+
+      clearTimeout(timeout);
+      const html = await response.text();
+
+      const snippets = [];
+      const regexSnippet = /class=['"]result-snippet['"][^>]*>([\s\S]*?)<\/td>/gi;
+      let match;
+
+      while ((match = regexSnippet.exec(html)) !== null && snippets.length < 6) {
+        const textoLimpio = match[1]
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/&quot;/g, '"')
+          .replace(/&amp;/g, '&')
+          .replace(/&#x27;/g, "'")
+          .replace(/\s+/g, ' ')
+          .trim();
+
+        if (textoLimpio.length > 25) {
+          snippets.push(`[Dato ${snippets.length + 1}] ${textoLimpio}`);
+        }
       }
-    });
 
-    const html = await response.text();
-    const bloques = html.split('class="result__body"').slice(1, 7);
-
-    if (bloques.length === 0) {
-      return 'No se encontraron titulares recientes en la web para esta consulta.';
+      return snippets.join('\n');
+    } catch (err) {
+      return '';
     }
+  };
 
-    const resultados = bloques.map((bloque, index) => {
-      const tituloMatch = bloque.match(/class="result__a"[^>]*>([\s\S]*?)<\/a>/);
-      const snippetMatch = bloque.match(/class="result__snippet"[^>]*>([\s\S]*?)<\/a>/);
+  // Primer intento: búsqueda enfocada en estadísticas y bajas
+  let resultados = await intentarBusqueda(`${consulta} estadisticas ultimos partidos bajas hoy`);
 
-      const titulo = tituloMatch ? tituloMatch[1].replace(/<[^>]+>/g, '').trim() : 'Sin título';
-      const descripcion = snippetMatch ? snippetMatch[1].replace(/<[^>]+>/g, '').trim() : '';
-
-      return `[Fuente ${index + 1}] ${titulo}: ${descripcion}`;
-    });
-
-    return resultados.join('\n');
-  } catch (error) {
-    console.error('Error en DuckDuckGo:', error.message);
-    return 'No se pudo conectar con la búsqueda web en este momento.';
+  // Segundo intento (respaldo): búsqueda directa si la primera vino vacía
+  if (!resultados) {
+    resultados = await intentarBusqueda(`${consulta} partidos hoy resultados pronostico`);
   }
+
+  return resultados || 'SIN_DATOS_WEB_EXTERNOS';
 }
 
-async function obtenerModeloActivo() {
+// 2. Detección automática del mejor modelo con capacidad de razonamiento en Groq
+async function obtenerMejorModeloGroq() {
   if (!GROQ_API_KEY) {
     throw new Error('Falta configurar la variable GROQ_API_KEY en Render.');
   }
@@ -58,41 +82,69 @@ async function obtenerModeloActivo() {
 
   const modelosChat = data.data
     .map(m => m.id)
-    .filter(id => !id.includes('whisper') && !id.includes('guard') && !id.includes('tts'));
+    .filter(id =>
+      !id.includes('whisper') &&
+      !id.includes('guard') &&
+      !id.includes('tts') &&
+      !id.includes('vision')
+    );
 
-  const modeloElegido =
-    modelosChat.find(id => id.includes('llama-3.3-70b')) ||
-    modelosChat.find(id => id.includes('llama-3.1-8b')) ||
-    modelosChat.find(id => id.includes('llama')) ||
-    modelosChat[0];
+  // Prioriza modelos grandes de razonamiento y luego los estándar rápidos
+  const prioridad = [
+    'llama-3.3-70b',
+    'deepseek-r1',
+    'qwen',
+    'llama-3.1-70b',
+    'mixtral',
+    'llama-3.1-8b',
+    'llama'
+  ];
 
-  if (!modeloElegido) {
+  for (const clave of prioridad) {
+    const encontrado = modelosChat.find(id => id.toLowerCase().includes(clave));
+    if (encontrado) return encontrado;
+  }
+
+  if (modelosChat.length === 0) {
     throw new Error('Tu cuenta de Groq no tiene modelos de texto activos.');
   }
 
-  return modeloElegido;
+  return modelosChat[0];
 }
 
-async function analizarConGroq(mensajeUsuario, datosWeb) {
-  const modeloActivo = await obtenerModeloActivo();
-  console.log(`Analizando con modelo activo de Groq: ${modeloActivo}`);
+// 3. Motor de razonamiento y análisis deportivo profesional
+async function analizarConRazonamiento(mensajeUsuario, datosWeb) {
+  const modeloActivo = await obtenerMejorModeloGroq();
+  console.log(`Ejecutando análisis con razonamiento en modelo: ${modeloActivo}`);
 
-  const horaColombia = new Date().toLocaleString('es-CO', { timeZone: 'America/Bogota' });
+  const horaColombia = new Date().toLocaleString('es-CO', {
+    timeZone: 'America/Bogota',
+    dateStyle: 'full',
+    timeStyle: 'short'
+  });
 
-  const promptSistema = `Eres un analista deportivo profesional especializado exclusivamente en mercados de EQUIPOS (nunca jugadores individuales): Under de goles/puntos, tiros de esquina, tarjetas y hándicaps protegidos.
-Hora actual en Colombia: ${horaColombia}.
+  const promptSistema = `Eres un director técnico, analista cuantitativo y apostador profesional especializado EXCLUSIVAMENTE en mercados de EQUIPOS (nunca jugadores individuales): Under de goles/puntos, tiros de esquina, tarjetas y hándicaps protegidos.
 
-REGLAS OBLIGATORIAS:
-1. Usa los DATOS WEB EN VIVO adjuntos como fuente principal. Si falta información crítica de hoy (bajas de última hora, quintetos o alineaciones), dilo claramente sin inventar datos.
-2. Evalúa en cada partido: racha de los últimos 10 juegos, fatiga/viajes, lesionados, ritmo ofensivo/defensivo y desglose por tiempos/cuartos/periodos.
-3. Califica cada selección de 1% a 99%:
-   - 70% a 99%: Selección fuerte / Top Pick.
-   - Menos de 70%: Prioriza líneas de Under conservadoras o descarta.
-4. Si el usuario envía varios partidos o pide cartelera, entrega un TOP 3 DE JUGADAS DEL DÍA ordenadas por probabilidad.
-5. Formato de respuesta directo, sin relleno, en español:
-   - Partido y Hora Colombia
-   - Probabilidad (%) y Mercado recomendado (ej. Under 2.5 goles, Under 218.5 puntos, Hándicap +1.5)
-   - Lectura clave (3 puntos concretos de por qué sale)`;
+FECHA Y HORA ACTUAL EN COLOMBIA: ${horaColombia}.
+
+PROTOCOLO DE RAZONAMIENTO OBLIGATORIO:
+1. Analiza internamente antes de responder:
+   - Si hay DATOS WEB EN VIVO disponibles, úsalos como prioridad para lesiones, rachas de los últimos 10 juegos, descansos/viajes y horarios.
+   - Si el rastreador web devuelve "SIN_DATOS_WEB_EXTERNOS" o datos parciales, NO te detengas ni digas "no tengo información". Aplica tu razonamiento táctico y estadístico sobre el estilo de juego de los equipos, localía, ritmo ofensivo/defensivo y tendencias históricas para entregar el análisis completo.
+   - Evalúa siempre el desglose por tiempos, cuartos o periodos, ritmo de posesión, faltas/tarjetas y proyección de tiros de esquina o puntos totales.
+2. Sistema de calificación estricta (1% a 99%):
+   - 70% a 99%: Selección Fuerte / Top Pick (alta convergencia estadística).
+   - Menos de 70%: Ajusta hacia líneas de Under más conservadoras o hándicaps protegidos.
+3. Si el usuario pide la cartelera del día o envía varios encuentros, entrega directamente un TOP 3 DE JUGADAS DEL DÍA ordenadas de mayor a menor probabilidad.
+4. Prohibido el relleno, saludos largos o disculpas. Entrega la lectura limpia y directa en español con esta estructura:
+
+🏟️ *PARTIDO / LIGA* (Hora Colombia si aplica)
+📊 *PROBABILIDAD:* XX%
+🎯 *MERCADO RECOMENDADO:* (Ej. Under 2.5 goles / Under 216.5 pts / Hándicap +1.5 / Under córners)
+🧠 *RAZONAMIENTO CLAVE:*
+• Punto 1 (Ritmo, goles/puntos y tendencia últimos 10 juegos)
+• Punto 2 (Factor táctico, localía, desgaste o bajas)
+• Punto 3 (Desglose por tiempos/cuartos y control de riesgo)`;
 
   const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST',
@@ -102,12 +154,13 @@ REGLAS OBLIGATORIAS:
     },
     body: JSON.stringify({
       model: modeloActivo,
-      temperature: 0.2,
+      temperature: 0.25,
+      max_tokens: 1200,
       messages: [
         { role: 'system', content: promptSistema },
         {
           role: 'user',
-          content: `CONSULTA / PARTIDOS:\n${mensajeUsuario}\n\nDATOS ENCONTRADOS EN DUCKDUCKGO:\n${datosWeb}`
+          content: `CONSULTA DEL USUARIO:\n${mensajeUsuario}\n\nRASTREO WEB EN VIVO:\n${datosWeb}`
         }
       ]
     })
@@ -118,13 +171,20 @@ REGLAS OBLIGATORIAS:
     throw new Error(data.error?.message || 'Error en la API de Groq');
   }
 
-  return data.choices[0].message.content;
+  let respuestaFinal = data.choices[0].message.content || '';
+
+  // Limpia bloques internos <think>...</think> por si Groq elige un modelo razonador tipo DeepSeek/Qwen
+  respuestaFinal = respuestaFinal.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+
+  return respuestaFinal;
 }
 
+// Ruta de estado para verificar en navegador
 app.get('/', (req, res) => {
-  res.send('Servidor Deportivo Activo: DuckDuckGo + Groq (Auto-Modelo Llama)');
+  res.send('Servidor Deportivo Activo: Buscador Respaldado + Razonamiento Cuantitativo Groq');
 });
 
+// Controlador principal para AutoResponder y pruebas HTTP
 const manejarConsulta = async (req, res) => {
   try {
     const mensaje = req.body?.query?.message || req.body?.message || req.body?.text || req.query?.q;
@@ -133,8 +193,8 @@ const manejarConsulta = async (req, res) => {
       return res.status(400).json({ error: 'Envía el partido o consulta en el mensaje.' });
     }
 
-    const datosWeb = await buscarEnDuckDuckGo(mensaje);
-    const analisis = await analizarConGroq(mensaje, datosWeb);
+    const datosWeb = await buscarEnVivo(mensaje);
+    const analisis = await analizarConRazonamiento(mensaje, datosWeb);
 
     return res.json({
       replies: [{ message: analisis }],
@@ -155,6 +215,6 @@ app.get('/analizar', manejarConsulta);
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
-  console.log(`Bot deportivo escuchando en puerto ${PORT}`);
+  console.log(`Bot deportivo con razonamiento escuchando en puerto ${PORT}`);
 });
 // FIN DEL ARCHIVO
