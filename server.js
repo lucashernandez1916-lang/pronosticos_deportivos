@@ -69,7 +69,7 @@ function obtenerGroqKeys() {
   return [...new Set(keys)];
 }
 
-// Consulta directa a Groq API con llama-3.1-8b-instant
+// Consulta directa a Groq API: arranca con llama3-8b-8192 y tiene respaldo automático
 async function consultarGroq(systemPrompt, userPrompt) {
   const apiKeys = obtenerGroqKeys();
   if (apiKeys.length === 0) {
@@ -78,37 +78,50 @@ async function consultarGroq(systemPrompt, userPrompt) {
     throw err;
   }
 
+  const modelos = [
+    'llama3-8b-8192',
+    'llama-3.1-8b-instant',
+    'llama3-70b-8192',
+    'gemma2-9b-it'
+  ];
+
   let ultimoError = null;
 
   for (const apiKey of apiKeys) {
-    try {
-      const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${apiKey}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          model: 'llama-3.1-8b-instant',
-          temperature: 0.3,
-          max_tokens: 1400,
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPrompt }
-          ]
-        })
-      });
+    for (const modelo of modelos) {
+      try {
+        const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${apiKey}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            model: modelo,
+            temperature: 0.3,
+            max_tokens: 1400,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt }
+            ]
+          })
+        });
 
-      const data = await response.json();
-      if (!response.ok) {
-        ultimoError = new Error(data?.error?.message || `Error Groq HTTP ${response.status}`);
-        continue;
+        const data = await response.json();
+        if (!response.ok) {
+          ultimoError = new Error(data?.error?.message || `Error Groq HTTP ${response.status}`);
+          console.warn(`Modelo ${modelo} falló:`, ultimoError.message);
+          continue;
+        }
+
+        const texto = data?.choices?.[0]?.message?.content;
+        if (texto) {
+          console.log(`Respuesta exitosa con modelo: ${modelo}`);
+          return texto;
+        }
+      } catch (err) {
+        ultimoError = err;
       }
-
-      const texto = data?.choices?.[0]?.message?.content;
-      if (texto) return texto;
-    } catch (err) {
-      ultimoError = err;
     }
   }
 
