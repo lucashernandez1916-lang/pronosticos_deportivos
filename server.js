@@ -69,7 +69,62 @@ function obtenerGroqKeys() {
   return [...new Set(keys)];
 }
 
-// Consulta directa a Groq API con los modelos activos (llama-3.1-8b-instant y respaldo llama-3.3-70b-versatile)
+// Descubre automáticamente qué modelos Llama/Texto están activos y habilitados en tu cuenta Groq
+async function obtenerModelosActivosGroq(apiKey) {
+  const respaldoFijo = [
+    'llama-3.1-8b-instant',
+    'llama-3.3-70b-versatile',
+    'meta-llama/llama-4-scout-17b-16e-instruct'
+  ];
+
+  try {
+    const resp = await fetch('https://api.groq.com/openai/v1/models', {
+      headers: {
+        'Authorization': `Bearer ${apiKey}`,
+        'Content-Type': 'application/json'
+      }
+    });
+
+    if (!resp.ok) return respaldoFijo;
+    const data = await resp.json();
+    const lista = Array.isArray(data?.data) ? data.data : [];
+
+    // Filtra modelos activos de chat (excluye whisper/audio, guard, tts, vision-only o orpheus)
+    const activos = lista
+      .filter(m => m && m.active !== false && typeof m.id === 'string')
+      .map(m => m.id)
+      .filter(id => {
+        const lower = id.toLowerCase();
+        return (
+          (lower.includes('llama') || lower.includes('qwen') || lower.includes('gemma') || lower.includes('deepseek')) &&
+          !lower.includes('whisper') &&
+          !lower.includes('guard') &&
+          !lower.includes('orpheus') &&
+          !lower.includes('tts')
+        );
+      });
+
+    // Prioriza los modelos 8b / instant primero y luego los demás activos
+    activos.sort((a, b) => {
+      const score = (id) => {
+        const l = id.toLowerCase();
+        if (l.includes('8b')) return 1;
+        if (l.includes('instant')) return 2;
+        if (l.includes('llama-3.3')) return 3;
+        if (l.includes('llama')) return 4;
+        return 5;
+      };
+      return score(a) - score(b);
+    });
+
+    return activos.length > 0 ? [...new Set([...activos, ...respaldoFijo])] : respaldoFijo;
+  } catch (err) {
+    console.warn('No se pudo listar modelos dinámicos de Groq, usando respaldo:', err.message);
+    return respaldoFijo;
+  }
+}
+
+// Consulta directa a Groq API probando automáticamente los modelos activos de la cuenta
 async function consultarGroq(systemPrompt, userPrompt) {
   const apiKeys = obtenerGroqKeys();
   if (apiKeys.length === 0) {
@@ -78,14 +133,12 @@ async function consultarGroq(systemPrompt, userPrompt) {
     throw err;
   }
 
-  const modelos = [
-    'llama-3.1-8b-instant',
-    'llama-3.3-70b-versatile'
-  ];
-
   let ultimoError = null;
 
   for (const apiKey of apiKeys) {
+    const modelos = await obtenerModelosActivosGroq(apiKey);
+    console.log('Modelos detectados para prueba:', modelos.join(', '));
+
     for (const modelo of modelos) {
       try {
         const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
@@ -108,7 +161,7 @@ async function consultarGroq(systemPrompt, userPrompt) {
         const data = await response.json();
         if (!response.ok) {
           ultimoError = new Error(data?.error?.message || `Error Groq HTTP ${response.status}`);
-          console.warn(`Modelo ${modelo} falló:`, ultimoError.message);
+          console.warn(`Modelo ${modelo} omitido:`, ultimoError.message);
           continue;
         }
 
@@ -123,7 +176,7 @@ async function consultarGroq(systemPrompt, userPrompt) {
     }
   }
 
-  throw ultimoError || new Error('No se pudo obtener respuesta de Groq.');
+  throw ultimoError || new Error('No se pudo obtener respuesta de Groq con ninguno de los modelos activos.');
 }
 
 // Motor principal de análisis multideporte (32 deportes | Filtro estricto 80% - 90%)
@@ -248,9 +301,16 @@ async function procesarPronostico(req, res) {
   }
 }
 
-// Verificación de salud
-app.get('/health', (req, res) => {
-  return res.status(200).json({ ok: true, estado: 'Servidor multideporte Groq activo' });
+// Verificación de salud y diagnóstico de modelos
+app.get('/health', async (req, res) => {
+  const keys = obtenerGroqKeys();
+  const modelos = keys.length ? await obtenerModelosActivosGroq(keys[0]) : [];
+  return res.status(200).json({
+    ok: true,
+    estado: 'Servidor multideporte Groq activo',
+    llavesConfiguradas: keys.length,
+    modelosDisponibles: modelos
+  });
 });
 
 // Archivos estáticos (public e images)
