@@ -118,13 +118,26 @@ async function consultarGroq(systemPrompt, userPrompt) {
 // Motor principal de análisis multideporte (32 deportes | Filtro estricto 80% - 90%)
 async function procesarPronostico(req, res) {
   try {
+    console.log(`Petición recibida -> ${req.method} ${req.originalUrl}`);
+
     const body = req.body || {};
     const query = req.query || {};
 
     const deporte = String(body.deporte || query.deporte || 'Multideporte (32 disciplinas)');
     const partido = String(body.partido || body.evento || query.partido || '');
     const mercado = String(body.mercado || query.mercado || 'Todos los mercados (Over/Under, Hándicap, Jugadores, Córners, Tarjetas, Periodos)');
-    const consulta = String(body.consulta || body.mensaje || body.message || body.prompt || query.consulta || '');
+    const consulta = String(
+      body.consulta ||
+      body.mensaje ||
+      body.message ||
+      body.prompt ||
+      body.text ||
+      body.query ||
+      query.consulta ||
+      query.mensaje ||
+      query.q ||
+      ''
+    );
     const umbral = body.umbral || query.umbral || 80;
 
     if (!partido && !consulta) {
@@ -150,6 +163,8 @@ async function procesarPronostico(req, res) {
         ok: true,
         cached: true,
         respuesta: enCache,
+        text: enCache,
+        result: enCache,
         replies: [{ message: enCache }]
       });
     }
@@ -205,6 +220,8 @@ async function procesarPronostico(req, res) {
       ok: true,
       cached: false,
       respuesta: texto,
+      text: texto,
+      result: texto,
       replies: [{ message: texto }]
     });
   } catch (err) {
@@ -219,12 +236,6 @@ async function procesarPronostico(req, res) {
     });
   }
 }
-
-// Rutas POST (todas conectadas al mismo motor para evitar 404)
-app.post('/api/pronostico', procesarPronostico);
-app.post('/api/analizar', procesarPronostico);
-app.post('/analizar', procesarPronostico);
-app.post('/', procesarPronostico);
 
 // Verificación de salud
 app.get('/health', (req, res) => {
@@ -244,6 +255,9 @@ if (fs.existsSync(imagesDir)) {
 
 // Ruta principal GET /
 app.get('/', (req, res) => {
+  if (req.query.consulta || req.query.mensaje || req.query.partido || req.query.q) {
+    return procesarPronostico(req, res);
+  }
   const indexInPublic = path.join(publicDir, 'index.html');
   const indexInRoot = path.join(__dirname, 'index.html');
 
@@ -256,22 +270,29 @@ app.get('/', (req, res) => {
   return res.status(200).send('Servidor multideporte Groq + DuckDuckGo activo (80%-90%).');
 });
 
-// Manejador final compatible con Express 4 y Express 5
-app.use((req, res) => {
-  if (req.method === 'GET' && !req.path.startsWith('/api')) {
-    const indexInPublic = path.join(publicDir, 'index.html');
-    const indexInRoot = path.join(__dirname, 'index.html');
-    if (fs.existsSync(indexInPublic)) {
-      return res.sendFile(indexInPublic);
-    }
-    if (fs.existsSync(indexInRoot)) {
-      return res.sendFile(indexInRoot);
-    }
+// ATRÁPALO-TODO UNIVERSAL: Cualquier POST (sin importar la ruta) va directo al pronóstico
+app.post(/.*/, procesarPronostico);
+
+// Si llega un GET con parámetros a cualquier ruta /api/* también lo procesa en vez de dar 404
+app.get(/^\/api\/.*/, (req, res) => {
+  if (req.query.consulta || req.query.mensaje || req.query.partido || req.query.q) {
+    return procesarPronostico(req, res);
   }
-  return res.status(404).json({
-    ok: false,
-    error: `Ruta no encontrada: ${req.method} ${req.originalUrl}`
-  });
+  return res.status(200).json({ ok: true, mensaje: 'Endpoint multideporte listo para recibir POST.' });
+});
+
+// Fallback final para navegación web
+app.use((req, res) => {
+  console.log(`Ruta no estática solicitada -> ${req.method} ${req.originalUrl}`);
+  const indexInPublic = path.join(publicDir, 'index.html');
+  const indexInRoot = path.join(__dirname, 'index.html');
+  if (fs.existsSync(indexInPublic)) {
+    return res.sendFile(indexInPublic);
+  }
+  if (fs.existsSync(indexInRoot)) {
+    return res.sendFile(indexInRoot);
+  }
+  return res.status(200).send('Servidor multideporte Groq + DuckDuckGo activo (80%-90%).');
 });
 
 app.listen(PORT, () => {
