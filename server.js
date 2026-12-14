@@ -42,8 +42,12 @@ async function buscarEnDuckDuckGo(consulta) {
   }
 }
 
-// 2. Consulta automática del modelo Llama disponible en tu cuenta de Groq
+// 2. Consulta automática del modelo Llama activo en tu cuenta de Groq
 async function obtenerModeloActivo() {
+  if (!GROQ_API_KEY) {
+    throw new Error('Falta configurar la variable GROQ_API_KEY en Render.');
+  }
+
   const response = await fetch('https://api.groq.com/openai/v1/models', {
     headers: {
       'Authorization': `Bearer ${GROQ_API_KEY}`
@@ -52,10 +56,9 @@ async function obtenerModeloActivo() {
 
   const data = await response.json();
   if (!response.ok || !Array.isArray(data.data)) {
-    throw new Error(data.error?.message || 'No se pudo validar tu GROQ_API_KEY en Render.');
+    throw new Error(data.error?.message || 'La llave GROQ_API_KEY en Render es inválida.');
   }
 
-  // Filtra solo modelos de chat (descarta whisper de audio y guard)
   const modelosChat = data.data
     .map(m => m.id)
     .filter(id => !id.includes('whisper') && !id.includes('guard') && !id.includes('tts'));
@@ -145,5 +148,4 @@ const manejarConsulta = async (req, res) => {
     });
   } catch (error) {
     console.error('Error general:', error.message);
-    return res.status(500).json({
-      replies
+    return
