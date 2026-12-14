@@ -13,16 +13,24 @@ app.use(express.urlencoded({ extended: true }));
 // 2. ARCHIVOS ESTÁTICOS DE LA INTERFAZ WEB
 app.use(express.static(path.join(__dirname, 'public')));
 
-// 3. FUNCIÓN CENTRAL DE ANÁLISIS CON GOOGLE GEMINI 3.5 + BÚSQUEDA EN TIEMPO REAL
-async function generarPronosticoGemini(deporte, mercado) {
-  const apiKey = process.env.GEMINI_API_KEY;
+// 3. CACHÉ EN MEMORIA (30 MINUTOS)
+const cache = new Map();
 
-  if (!apiKey) {
-    throw new Error('Falta la variable GEMINI_API_KEY en Render.');
+// Obtiene todas las llaves configuradas en Render para rotar si una da 429
+const getApiKeys = () => {
+  const keys = [];
+  if (process.env.GEMINI_API_KEY) keys.push(process.env.GEMINI_API_KEY.trim());
+  if (process.env.GEMINI_API_KEY_2) keys.push(process.env.GEMINI_API_KEY_2.trim());
+  if (process.env.GEMINI_API_KEY_3) keys.push(process.env.GEMINI_API_KEY_3.trim());
+  return keys;
+};
+
+async function llamarGeminiConReintento(deporte, mercado, intentarConBusqueda = true) {
+  const keys = getApiKeys();
+
+  if (keys.length === 0) {
+    throw new Error('No hay ninguna variable GEMINI_API_KEY configurada en Render.');
   }
-
-  const model = process.env.GEMINI_MODEL || 'gemini-3.5-flash';
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
 
   // Fecha actual en hora de Colombia (UTC-5)
   const fechaHoy = new Date().toLocaleDateString('es-CO', {
@@ -34,7 +42,7 @@ async function generarPronosticoGemini(deporte, mercado) {
   });
 
   const prompt = `Hoy es ${fechaHoy}. Eres un analista estadístico deportivo profesional de élite.
-Usa obligatoriamente la búsqueda en Google para consultar los partidos oficiales REALES que se juegan HOY (${fechaHoy}) en ${deporte}.
+Consulta los partidos oficiales REALES que se juegan HOY (${fechaHoy}) en ${deporte}.
 
 REGLAS ESTRICTAS:
 1. PROHIBIDO inventar, suponer o mezclar partidos de otros días. Si hoy no hay 3 partidos oficiales en ${deporte}, incluye únicamente los que realmente se jueguen hoy (o indica "Sin más partidos oficiales hoy" en los espacios restantes).
@@ -69,58 +77,97 @@ Responde ÚNICAMENTE con un objeto JSON válido, sin bloques de código markdown
   ]
 }`;
 
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [
-        {
-          parts: [{ text: prompt }]
-        }
-      ],
-      tools: [
-        {
-          google_search: {}
-        }
-      ],
+  const model = process.env.GEMINI_MODEL || 'gemini-3.5-flash';
+
+  for (let i = 0; i < keys.length; i++) {
+    const apiKey = keys[i];
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+
+    const payload = {
+      contents: [{ parts: [{ text: prompt }] }],
       generationConfig: {
         temperature: 0.2,
         responseMimeType: 'application/json'
       }
-    })
-  });
+    };
 
-  if (!response.ok) {
-    const errorDetalle = await response.text();
-    throw new Error(`Error de Gemini (${response.status}): ${errorDetalle}`);
+    if (intentarConBusqueda) {
+      payload.tools = [{ google_search: {} }];
+    }
+
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+
+      if (response.status === 429) {
+        console.warn(`[QUOTA 429] Llave #${i + 1} agotada (búsqueda=${intentarConBusqueda}). Probando siguiente...`);
+        continue;
+      }
+
+      if (!response.ok) {
+        const errorDetalle = await response.text();
+        console.warn(`[ERROR HTTP ${response.status}] Llave #${i + 1}: ${errorDetalle}`);
+        continue;
+      }
+
+      const data = await response.json();
+      const textoRespuesta = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!textoRespuesta) {
+        console.warn(`[VACÍO] Llave #${i + 1} no devolvió texto.`);
+        continue;
+      }
+
+      const jsonLimpio = textoRespuesta.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+      return JSON.parse(jsonLimpio);
+    } catch (error) {
+      console.warn(`[EXCEPCIÓN] Llave #${i + 1}: ${error.message}`);
+    }
   }
 
-  const data = await response.json();
-  const textoRespuesta = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-
-  if (!textoRespuesta) {
-    throw new Error('Gemini no devolvió contenido en la respuesta.');
+  // Si fallaron todas las llaves con búsqueda web activa, reintenta sin búsqueda para evitar el bloqueo 429
+  if (intentarConBusqueda) {
+    console.warn('[RESPALDO ANTI-429] Reintentando sin herramienta google_search...');
+    return llamarGeminiConReintento(deporte, mercado, false);
   }
 
-  const jsonLimpio = textoRespuesta.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
-  return JSON.parse(jsonLimpio);
+  throw new Error('Todas las llaves de API superaron la cuota (429). Agrega una nueva llave en Render (GEMINI_API_KEY_2) o espera el reinicio diario.');
 }
 
-// 4. RUTAS DE LA API (Soporta POST y GET para compatibilidad total con tu frontend)
+// 4. RUTAS DE LA API CON CACHÉ EN MEMORIA
 const manejarPeticionPronostico = async (req, res) => {
   try {
     const deporte = req.body.deporte || req.query.deporte || 'Fútbol';
-    const mercado = req.body.mercado || req.query.mercado || 'Ganador / Goles';
+    const mercado = req.body.mercado || req.query.mercado || 'Under / Goles';
+    const fechaClave = new Date().toLocaleDateString('es-CO', { timeZone: 'America/Bogota' });
+    const cacheKey = `${fechaClave}_${deporte}_${mercado}`.toLowerCase();
+    const ahora = Date.now();
 
-    console.log(`[CONSULTA GEMINI 3.5 REALTIME] Deporte: ${deporte} | Mercado: ${mercado}`);
-    const resultado = await generarPronosticoGemini(deporte, mercado);
+    if (cache.has(cacheKey)) {
+      const entradaCache = cache.get(cacheKey);
+      if (ahora < entradaCache.expiresAt) {
+        console.log(`[CACHÉ HIT] Sirviendo pronóstico guardado: ${deporte} | ${mercado}`);
+        return res.status(200).json(entradaCache.data);
+      }
+    }
+
+    console.log(`[CONSULTA GEMINI] Deporte: ${deporte} | Mercado: ${mercado}`);
+    const resultado = await llamarGeminiConReintento(deporte, mercado, true);
+
+    // Guarda en memoria por 30 minutos
+    cache.set(cacheKey, {
+      expiresAt: ahora + 30 * 60 * 1000,
+      data: resultado
+    });
 
     return res.status(200).json(resultado);
   } catch (error) {
-    console.error('[ERROR GEMINI]:', error.message);
+    console.error('[ERROR FINAL]:', error.message);
     return res.status(500).json({
       ok: false,
-      error: error.message || 'Error al generar pronóstico con Gemini'
+      error: error.message || 'Error al generar pronóstico'
     });
   }
 };
@@ -134,9 +181,9 @@ app.post('/consultar', manejarPeticionPronostico);
 app.get('/api/health', (req, res) => {
   res.status(200).json({
     ok: true,
-    estado: 'Servidor activo conectado a Gemini 3.5 con búsqueda web',
+    estado: 'Servidor activo con caché y rotación anti-429',
     modelo: process.env.GEMINI_MODEL || 'gemini-3.5-flash',
-    llaveConfigurada: Boolean(process.env.GEMINI_API_KEY)
+    totalLlaves: getApiKeys().length
   });
 });
 
@@ -155,5 +202,5 @@ app.get('*', (req, res) => {
 
 // 8. ARRANQUE DEL SERVIDOR
 app.listen(PORT, '0.0.0.0', () => {
-  console.log(`Servidor corriendo en el puerto ${PORT} usando modelo ${process.env.GEMINI_MODEL || 'gemini-3.5-flash'}`);
+  console.log(`Servidor corriendo en el puerto ${PORT} | Llaves activas: ${getApiKeys().length}`);
 });
