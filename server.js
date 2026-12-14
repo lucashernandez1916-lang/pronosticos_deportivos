@@ -29,10 +29,47 @@ function obtenerDeCache(clave) {
 }
 
 function guardarEnCache(clave, valor) {
+  if (!valor || valor.includes('[object Object]')) return;
   cachePronosticos.set(clave, {
     valor,
     expira: Date.now() + CACHE_TTL_MS
   });
+}
+
+// Extrae texto real sin caer en "[object Object]" aunque venga dentro de objetos anidados
+function extraerTexto(valor, profundidad = 0) {
+  if (valor === null || valor === undefined || profundidad > 4) return '';
+  if (typeof valor === 'string') {
+    const limpio = valor.trim();
+    return limpio === '[object Object]' ? '' : limpio;
+  }
+  if (typeof valor === 'number' || typeof valor === 'boolean') {
+    return String(valor);
+  }
+  if (Array.isArray(valor)) {
+    for (const item of valor) {
+      const encontrado = extraerTexto(item, profundidad + 1);
+      if (encontrado) return encontrado;
+    }
+    return '';
+  }
+  if (typeof valor === 'object') {
+    const camposPrioritarios = [
+      'message', 'mensaje', 'consulta', 'text', 'texto',
+      'prompt', 'query', 'q', 'partido', 'evento', 'content', 'body', 'data'
+    ];
+    for (const campo of camposPrioritarios) {
+      if (campo in valor) {
+        const encontrado = extraerTexto(valor[campo], profundidad + 1);
+        if (encontrado) return encontrado;
+      }
+    }
+    for (const val of Object.values(valor)) {
+      const encontrado = extraerTexto(val, profundidad + 1);
+      if (encontrado) return encontrado;
+    }
+  }
+  return '';
 }
 
 // Búsqueda de contexto, lesiones y estadísticas en tiempo real vía DuckDuckGo
@@ -69,7 +106,7 @@ function obtenerGroqKeys() {
   return [...new Set(keys)];
 }
 
-// Consulta directa a Groq API: arranca con llama3-8b-8192 y respalda con modelos activos
+// Consulta directa a Groq API priorizando qwen-2.5-32b
 async function consultarGroq(systemPrompt, userPrompt) {
   const apiKeys = obtenerGroqKeys();
   if (apiKeys.length === 0) {
@@ -79,10 +116,10 @@ async function consultarGroq(systemPrompt, userPrompt) {
   }
 
   const modelosFijos = [
-    'llama3-8b-8192',
-    'llama-3.1-8b-instant',
+    'qwen-2.5-32b',
+    'qwen/qwen3-32b',
     'llama-3.3-70b-versatile',
-    'meta-llama/llama-4-scout-17b-16e-instruct'
+    'llama-3.1-8b-instant'
   ];
 
   let ultimoError = null;
@@ -90,7 +127,7 @@ async function consultarGroq(systemPrompt, userPrompt) {
   for (const apiKey of apiKeys) {
     let modelos = [...modelosFijos];
 
-    // También consulta los modelos activos en tu cuenta Groq por si tienen otro sufijo
+    // Descubre también modelos activos en la cuenta por si algún alias cambia
     try {
       const respMod = await fetch('https://api.groq.com/openai/v1/models', {
         headers: {
@@ -105,7 +142,7 @@ async function consultarGroq(systemPrompt, userPrompt) {
           .map(m => m.id)
           .filter(id => {
             const l = id.toLowerCase();
-            return (l.includes('llama') || l.includes('qwen') || l.includes('gemma')) &&
+            return (l.includes('qwen') || l.includes('llama') || l.includes('gemma')) &&
               !l.includes('whisper') && !l.includes('guard') && !l.includes('orpheus') && !l.includes('tts');
           });
         modelos = [...new Set([...modelosFijos, ...activos])];
@@ -134,7 +171,7 @@ async function consultarGroq(systemPrompt, userPrompt) {
         const data = await response.json();
         if (!response.ok) {
           ultimoError = new Error(data?.error?.message || `Error Groq HTTP ${response.status}`);
-          console.warn(`Modelo ${modelo} falló:`, ultimoError.message);
+          console.warn(`Modelo ${modelo} omitido:`, ultimoError.message);
           continue;
         }
 
@@ -155,26 +192,24 @@ async function consultarGroq(systemPrompt, userPrompt) {
 // Motor principal de análisis multideporte (32 deportes | Filtro estricto 80% - 90%)
 async function procesarPronostico(req, res) {
   try {
-    console.log(`Petición recibida -> ${req.method} ${req.originalUrl}`);
-
     const body = req.body || {};
     const query = req.query || {};
 
-    const deporte = String(body.deporte || query.deporte || 'Multideporte (32 disciplinas)');
-    const partido = String(body.partido || body.evento || query.partido || '');
-    const mercado = String(body.mercado || query.mercado || 'Todos los mercados (Over/Under, Hándicap, Jugadores, Córners, Tarjetas, Periodos)');
-    const consulta = String(
-      body.consulta ||
-      body.mensaje ||
-      body.message ||
-      body.prompt ||
-      body.text ||
-      body.query ||
-      query.consulta ||
-      query.mensaje ||
-      query.q ||
-      ''
+    console.log('Payload recibido:', JSON.stringify({ body, query }));
+
+    const deporte = extraerTexto(body.deporte || query.deporte) || 'Multideporte (32 disciplinas)';
+    const partido = extraerTexto(body.partido || body.evento || query.partido || query.evento);
+    const mercado = extraerTexto(body.mercado || query.mercado) || 'Todos los mercados (Over/Under, Hándicap, Jugadores, Córners, Tarjetas, Periodos)';
+
+    let consulta = extraerTexto(
+      body.consulta || body.mensaje || body.message || body.prompt || body.text || body.query ||
+      query.consulta || query.mensaje || query.message || query.prompt || query.text || query.q
     );
+
+    if (!consulta) {
+      consulta = extraerTexto(body) || extraerTexto(query);
+    }
+
     const umbral = body.umbral || query.umbral || 80;
 
     if (!partido && !consulta) {
@@ -187,10 +222,10 @@ async function procesarPronostico(req, res) {
     const umbralEfectivo = Math.max(80, Math.min(90, Number(umbral) || 80));
 
     const claveCache = JSON.stringify({
-      deporte: deporte.trim().toLowerCase(),
-      partido: partido.trim().toLowerCase(),
-      mercado: mercado.trim().toLowerCase(),
-      consulta: consulta.trim().toLowerCase(),
+      deporte: deporte.toLowerCase(),
+      partido: partido.toLowerCase(),
+      mercado: mercado.toLowerCase(),
+      consulta: consulta.toLowerCase(),
       umbral: umbralEfectivo
     });
 
@@ -274,9 +309,14 @@ async function procesarPronostico(req, res) {
   }
 }
 
-// Verificación de salud
+// Verificación de salud y limpieza manual de caché
 app.get('/health', (req, res) => {
-  return res.status(200).json({ ok: true, estado: 'Servidor multideporte Groq activo' });
+  return res.status(200).json({ ok: true, estado: 'Servidor multideporte Groq activo', cacheItems: cachePronosticos.size });
+});
+
+app.get('/clear-cache', (req, res) => {
+  cachePronosticos.clear();
+  return res.status(200).json({ ok: true, mensaje: 'Caché limpiada correctamente.' });
 });
 
 // Archivos estáticos (public e images)
@@ -292,7 +332,7 @@ if (fs.existsSync(imagesDir)) {
 
 // Ruta principal GET /
 app.get('/', (req, res) => {
-  if (req.query.consulta || req.query.mensaje || req.query.partido || req.query.q) {
+  if (extraerTexto(req.query)) {
     return procesarPronostico(req, res);
   }
   const indexInPublic = path.join(publicDir, 'index.html');
@@ -307,12 +347,12 @@ app.get('/', (req, res) => {
   return res.status(200).send('Servidor multideporte Groq + DuckDuckGo activo (80%-90%).');
 });
 
-// ATRÁPALO-TODO UNIVERSAL: Cualquier POST (sin importar la ruta) va directo al pronóstico
+// ATRÁPALO-TODO UNIVERSAL: Cualquier POST va directo al pronóstico
 app.post(/.*/, procesarPronostico);
 
-// Si llega un GET con parámetros a cualquier ruta /api/* también lo procesa en vez de dar 404
+// Cualquier GET a /api/* con parámetros va directo al pronóstico
 app.get(/^\/api\/.*/, (req, res) => {
-  if (req.query.consulta || req.query.mensaje || req.query.partido || req.query.q) {
+  if (extraerTexto(req.query)) {
     return procesarPronostico(req, res);
   }
   return res.status(200).json({ ok: true, mensaje: 'Endpoint multideporte listo para recibir POST.' });
@@ -320,7 +360,6 @@ app.get(/^\/api\/.*/, (req, res) => {
 
 // Fallback final para navegación web
 app.use((req, res) => {
-  console.log(`Ruta no estática solicitada -> ${req.method} ${req.originalUrl}`);
   const indexInPublic = path.join(publicDir, 'index.html');
   const indexInRoot = path.join(__dirname, 'index.html');
   if (fs.existsSync(indexInPublic)) {
