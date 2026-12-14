@@ -32,7 +32,7 @@ async function buscarEnVivo(consulta) {
       const regexSnippet = /class=['"]result-snippet['"][^>]*>([\s\S]*?)<\/td>/gi;
       let match;
 
-      while ((match = regexSnippet.exec(html)) !== null && snippets.length < 6) {
+      while ((match = regexSnippet.exec(html)) !== null && snippets.length < 5) {
         const textoLimpio = match[1]
           .replace(/<[^>]+>/g, ' ')
           .replace(/&quot;/g, '"')
@@ -52,10 +52,8 @@ async function buscarEnVivo(consulta) {
     }
   };
 
-  // Primer intento: búsqueda enfocada en estadísticas y bajas
   let resultados = await intentarBusqueda(`${consulta} estadisticas ultimos partidos bajas hoy`);
 
-  // Segundo intento (respaldo): búsqueda directa si la primera vino vacía
   if (!resultados) {
     resultados = await intentarBusqueda(`${consulta} partidos hoy resultados pronostico`);
   }
@@ -63,7 +61,7 @@ async function buscarEnVivo(consulta) {
   return resultados || 'SIN_DATOS_WEB_EXTERNOS';
 }
 
-// 2. Detección automática del mejor modelo con capacidad de razonamiento en Groq
+// 2. Detección automática del modelo activo más estable y eficiente en tokens
 async function obtenerMejorModeloGroq() {
   if (!GROQ_API_KEY) {
     throw new Error('Falta configurar la variable GROQ_API_KEY en Render.');
@@ -89,14 +87,14 @@ async function obtenerMejorModeloGroq() {
       !id.includes('vision')
     );
 
-  // Prioriza modelos grandes de razonamiento y luego los estándar rápidos
+  // Prioriza modelos rápidos y potentes que no agotan el límite de tokens por minuto
   const prioridad = [
     'llama-3.3-70b',
-    'deepseek-r1',
-    'qwen',
+    'llama-3.1-8b',
     'llama-3.1-70b',
     'mixtral',
-    'llama-3.1-8b',
+    'qwen',
+    'deepseek-r1',
     'llama'
   ];
 
@@ -112,10 +110,10 @@ async function obtenerMejorModeloGroq() {
   return modelosChat[0];
 }
 
-// 3. Motor de razonamiento y análisis deportivo profesional
+// 3. Motor de razonamiento táctico y estadístico
 async function analizarConRazonamiento(mensajeUsuario, datosWeb) {
   const modeloActivo = await obtenerMejorModeloGroq();
-  console.log(`Ejecutando análisis con razonamiento en modelo: ${modeloActivo}`);
+  console.log(`Ejecutando análisis en modelo: ${modeloActivo}`);
 
   const horaColombia = new Date().toLocaleString('es-CO', {
     timeZone: 'America/Bogota',
@@ -127,22 +125,21 @@ async function analizarConRazonamiento(mensajeUsuario, datosWeb) {
 
 FECHA Y HORA ACTUAL EN COLOMBIA: ${horaColombia}.
 
-PROTOCOLO DE RAZONAMIENTO OBLIGATORIO:
-1. Analiza internamente antes de responder:
-   - Si hay DATOS WEB EN VIVO disponibles, úsalos como prioridad para lesiones, rachas de los últimos 10 juegos, descansos/viajes y horarios.
-   - Si el rastreador web devuelve "SIN_DATOS_WEB_EXTERNOS" o datos parciales, NO te detengas ni digas "no tengo información". Aplica tu razonamiento táctico y estadístico sobre el estilo de juego de los equipos, localía, ritmo ofensivo/defensivo y tendencias históricas para entregar el análisis completo.
-   - Evalúa siempre el desglose por tiempos, cuartos o periodos, ritmo de posesión, faltas/tarjetas y proyección de tiros de esquina o puntos totales.
-2. Sistema de calificación estricta (1% a 99%):
-   - 70% a 99%: Selección Fuerte / Top Pick (alta convergencia estadística).
+REGLAS DE RAZONAMIENTO OBLIGATORIAS:
+1. Prioriza los DATOS WEB EN VIVO adjuntos (lesiones, rachas últimos 10 juegos, descansos, viajes y horarios).
+2. Si el rastreo web trae "SIN_DATOS_WEB_EXTERNOS" o datos incompletos, NO te detengas ni pidas más datos: razona con base en el perfil táctico, localía, ritmo ofensivo/defensivo y tendencias históricas de los equipos para dar el análisis completo.
+3. Evalúa desglose por tiempos/cuartos/periodos, ritmo de posesión, faltas/tarjetas y proyección de tiros de esquina o puntos totales.
+4. Calificación estricta (1% a 99%):
+   - 70% a 99%: Selección Fuerte / Top Pick.
    - Menos de 70%: Ajusta hacia líneas de Under más conservadoras o hándicaps protegidos.
-3. Si el usuario pide la cartelera del día o envía varios encuentros, entrega directamente un TOP 3 DE JUGADAS DEL DÍA ordenadas de mayor a menor probabilidad.
-4. Prohibido el relleno, saludos largos o disculpas. Entrega la lectura limpia y directa en español con esta estructura:
+5. Si piden cartelera o envían varios partidos, entrega el TOP 3 DE JUGADAS DEL DÍA ordenadas por probabilidad.
+6. Cero relleno ni saludos. Responde directo en español con este formato exacto:
 
-🏟️ *PARTIDO / LIGA* (Hora Colombia si aplica)
+🏟️ *PARTIDO / LIGA* (Hora Colombia)
 📊 *PROBABILIDAD:* XX%
 🎯 *MERCADO RECOMENDADO:* (Ej. Under 2.5 goles / Under 216.5 pts / Hándicap +1.5 / Under córners)
 🧠 *RAZONAMIENTO CLAVE:*
-• Punto 1 (Ritmo, goles/puntos y tendencia últimos 10 juegos)
+• Punto 1 (Ritmo, goles/puntos y racha últimos 10 juegos)
 • Punto 2 (Factor táctico, localía, desgaste o bajas)
 • Punto 3 (Desglose por tiempos/cuartos y control de riesgo)`;
 
@@ -154,13 +151,13 @@ PROTOCOLO DE RAZONAMIENTO OBLIGATORIO:
     },
     body: JSON.stringify({
       model: modeloActivo,
-      temperature: 0.25,
-      max_tokens: 1200,
+      temperature: 0.2,
+      max_tokens: 650,
       messages: [
         { role: 'system', content: promptSistema },
         {
           role: 'user',
-          content: `CONSULTA DEL USUARIO:\n${mensajeUsuario}\n\nRASTREO WEB EN VIVO:\n${datosWeb}`
+          content: `CONSULTA:\n${mensajeUsuario}\n\nDATOS WEB EN VIVO:\n${datosWeb}`
         }
       ]
     })
@@ -172,19 +169,15 @@ PROTOCOLO DE RAZONAMIENTO OBLIGATORIO:
   }
 
   let respuestaFinal = data.choices[0].message.content || '';
-
-  // Limpia bloques internos <think>...</think> por si Groq elige un modelo razonador tipo DeepSeek/Qwen
   respuestaFinal = respuestaFinal.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
 
   return respuestaFinal;
 }
 
-// Ruta de estado para verificar en navegador
 app.get('/', (req, res) => {
-  res.send('Servidor Deportivo Activo: Buscador Respaldado + Razonamiento Cuantitativo Groq');
+  res.send('Servidor Deportivo Activo: Buscador Respaldado + Razonamiento Groq');
 });
 
-// Controlador principal para AutoResponder y pruebas HTTP
 const manejarConsulta = async (req, res) => {
   try {
     const mensaje = req.body?.query?.message || req.body?.message || req.body?.text || req.query?.q;
@@ -215,6 +208,7 @@ app.get('/analizar', manejarConsulta);
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
-  console.log(`Bot deportivo con razonamiento escuchando en puerto ${PORT}`);
+  console.log(`Bot deportivo escuchando en puerto ${PORT}`);
 });
 // FIN DEL ARCHIVO
+
