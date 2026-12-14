@@ -69,62 +69,7 @@ function obtenerGroqKeys() {
   return [...new Set(keys)];
 }
 
-// Descubre automáticamente qué modelos Llama/Texto están activos y habilitados en tu cuenta Groq
-async function obtenerModelosActivosGroq(apiKey) {
-  const respaldoFijo = [
-    'llama-3.1-8b-instant',
-    'llama-3.3-70b-versatile',
-    'meta-llama/llama-4-scout-17b-16e-instruct'
-  ];
-
-  try {
-    const resp = await fetch('https://api.groq.com/openai/v1/models', {
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json'
-      }
-    });
-
-    if (!resp.ok) return respaldoFijo;
-    const data = await resp.json();
-    const lista = Array.isArray(data?.data) ? data.data : [];
-
-    // Filtra modelos activos de chat (excluye whisper/audio, guard, tts, vision-only o orpheus)
-    const activos = lista
-      .filter(m => m && m.active !== false && typeof m.id === 'string')
-      .map(m => m.id)
-      .filter(id => {
-        const lower = id.toLowerCase();
-        return (
-          (lower.includes('llama') || lower.includes('qwen') || lower.includes('gemma') || lower.includes('deepseek')) &&
-          !lower.includes('whisper') &&
-          !lower.includes('guard') &&
-          !lower.includes('orpheus') &&
-          !lower.includes('tts')
-        );
-      });
-
-    // Prioriza los modelos 8b / instant primero y luego los demás activos
-    activos.sort((a, b) => {
-      const score = (id) => {
-        const l = id.toLowerCase();
-        if (l.includes('8b')) return 1;
-        if (l.includes('instant')) return 2;
-        if (l.includes('llama-3.3')) return 3;
-        if (l.includes('llama')) return 4;
-        return 5;
-      };
-      return score(a) - score(b);
-    });
-
-    return activos.length > 0 ? [...new Set([...activos, ...respaldoFijo])] : respaldoFijo;
-  } catch (err) {
-    console.warn('No se pudo listar modelos dinámicos de Groq, usando respaldo:', err.message);
-    return respaldoFijo;
-  }
-}
-
-// Consulta directa a Groq API probando automáticamente los modelos activos de la cuenta
+// Consulta directa a Groq API: arranca con llama3-8b-8192 y respalda con modelos activos
 async function consultarGroq(systemPrompt, userPrompt) {
   const apiKeys = obtenerGroqKeys();
   if (apiKeys.length === 0) {
@@ -133,11 +78,39 @@ async function consultarGroq(systemPrompt, userPrompt) {
     throw err;
   }
 
+  const modelosFijos = [
+    'llama3-8b-8192',
+    'llama-3.1-8b-instant',
+    'llama-3.3-70b-versatile',
+    'meta-llama/llama-4-scout-17b-16e-instruct'
+  ];
+
   let ultimoError = null;
 
   for (const apiKey of apiKeys) {
-    const modelos = await obtenerModelosActivosGroq(apiKey);
-    console.log('Modelos detectados para prueba:', modelos.join(', '));
+    let modelos = [...modelosFijos];
+
+    // También consulta los modelos activos en tu cuenta Groq por si tienen otro sufijo
+    try {
+      const respMod = await fetch('https://api.groq.com/openai/v1/models', {
+        headers: {
+          'Authorization': `Bearer ${apiKey}`,
+          'Content-Type': 'application/json'
+        }
+      });
+      if (respMod.ok) {
+        const dataMod = await respMod.json();
+        const activos = (dataMod?.data || [])
+          .filter(m => m && m.active !== false && typeof m.id === 'string')
+          .map(m => m.id)
+          .filter(id => {
+            const l = id.toLowerCase();
+            return (l.includes('llama') || l.includes('qwen') || l.includes('gemma')) &&
+              !l.includes('whisper') && !l.includes('guard') && !l.includes('orpheus') && !l.includes('tts');
+          });
+        modelos = [...new Set([...modelosFijos, ...activos])];
+      }
+    } catch (_) {}
 
     for (const modelo of modelos) {
       try {
@@ -161,7 +134,7 @@ async function consultarGroq(systemPrompt, userPrompt) {
         const data = await response.json();
         if (!response.ok) {
           ultimoError = new Error(data?.error?.message || `Error Groq HTTP ${response.status}`);
-          console.warn(`Modelo ${modelo} omitido:`, ultimoError.message);
+          console.warn(`Modelo ${modelo} falló:`, ultimoError.message);
           continue;
         }
 
@@ -176,7 +149,7 @@ async function consultarGroq(systemPrompt, userPrompt) {
     }
   }
 
-  throw ultimoError || new Error('No se pudo obtener respuesta de Groq con ninguno de los modelos activos.');
+  throw ultimoError || new Error('No se pudo obtener respuesta de Groq.');
 }
 
 // Motor principal de análisis multideporte (32 deportes | Filtro estricto 80% - 90%)
@@ -301,16 +274,9 @@ async function procesarPronostico(req, res) {
   }
 }
 
-// Verificación de salud y diagnóstico de modelos
-app.get('/health', async (req, res) => {
-  const keys = obtenerGroqKeys();
-  const modelos = keys.length ? await obtenerModelosActivosGroq(keys[0]) : [];
-  return res.status(200).json({
-    ok: true,
-    estado: 'Servidor multideporte Groq activo',
-    llavesConfiguradas: keys.length,
-    modelosDisponibles: modelos
-  });
+// Verificación de salud
+app.get('/health', (req, res) => {
+  return res.status(200).json({ ok: true, estado: 'Servidor multideporte Groq activo' });
 });
 
 // Archivos estáticos (public e images)
