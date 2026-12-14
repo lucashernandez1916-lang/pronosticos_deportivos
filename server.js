@@ -69,7 +69,7 @@ function obtenerGroqKeys() {
   return [...new Set(keys)];
 }
 
-// Consulta directa a Groq API: arranca con llama3-8b-8192 y tiene respaldo automático
+// Consulta directa a Groq API con los modelos activos (llama-3.1-8b-instant y respaldo llama-3.3-70b-versatile)
 async function consultarGroq(systemPrompt, userPrompt) {
   const apiKeys = obtenerGroqKeys();
   if (apiKeys.length === 0) {
@@ -79,10 +79,8 @@ async function consultarGroq(systemPrompt, userPrompt) {
   }
 
   const modelos = [
-    'llama3-8b-8192',
     'llama-3.1-8b-instant',
-    'llama3-70b-8192',
-    'gemma2-9b-it'
+    'llama-3.3-70b-versatile'
   ];
 
   let ultimoError = null;
