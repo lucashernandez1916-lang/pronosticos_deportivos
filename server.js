@@ -35,7 +35,7 @@ function guardarEnCache(clave, valor) {
   });
 }
 
-// Búsqueda de contexto, lesiones y estadísticas en tiempo real vía DuckDuckGo (sin librerías externas)
+// Búsqueda de contexto, lesiones y estadísticas en tiempo real vía DuckDuckGo
 async function buscarContextoDuckDuckGo(consultaTexto) {
   try {
     const query = encodeURIComponent(`${consultaTexto} stats injuries lineup news 2026`);
@@ -247,8 +247,12 @@ app.get('/', (req, res) => {
   const indexInPublic = path.join(publicDir, 'index.html');
   const indexInRoot = path.join(__dirname, 'index.html');
 
-  if (fs.existsSync(indexInPublic)) return res.sendFile(indexInPublic);
-  if (fs.existsSync(indexInRoot)) return res.sendFile(indexInRoot);
+  if (fs.existsSync(indexInPublic)) {
+    return res.sendFile(indexInPublic);
+  }
+  if (fs.existsSync(indexInRoot)) {
+    return res.sendFile(indexInRoot);
+  }
   return res.status(200).send('Servidor multideporte Groq + DuckDuckGo activo (80%-90%).');
 });
 
@@ -257,8 +261,12 @@ app.use((req, res) => {
   if (req.method === 'GET' && !req.path.startsWith('/api')) {
     const indexInPublic = path.join(publicDir, 'index.html');
     const indexInRoot = path.join(__dirname, 'index.html');
-    if (fs.existsSync(indexInPublic)) return res.sendFile(indexInPublic);
-    if (fs.existsSync(indexInRoot)) return res.sendFile(indexInRoot);
+    if (fs.existsSync(indexInPublic)) {
+      return res.sendFile(indexInPublic);
+    }
+    if (fs.existsSync(indexInRoot)) {
+      return res.sendFile(indexInRoot);
+    }
   }
   return res.status(404).json({
     ok: false,
