@@ -2,10 +2,10 @@ const express = require('express');
 const app = express();
 app.use(express.json());
 
-// Tu llave de Groq configurada en Render (GROQ_API_KEY)
+// Llave de Groq configurada en las variables de entorno de Render
 const GROQ_API_KEY = process.env.GROQ_API_KEY;
 
-// 1. Buscador web gratuito en DuckDuckGo sin librerías externas ni API Keys
+// 1. Buscador web gratuito en DuckDuckGo sin dependencias externas
 async function buscarEnDuckDuckGo(consulta) {
   try {
     const query = encodeURIComponent(`${consulta} estadisticas ultimos partidos lesionados bajas hoy`);
@@ -19,9 +19,8 @@ async function buscarEnDuckDuckGo(consulta) {
     });
 
     const html = await response.text();
-
-    // Extraemos títulos y fragmentos limpios de los primeros 6 resultados
     const bloques = html.split('class="result__body"').slice(1, 7);
+
     if (bloques.length === 0) {
       return 'No se encontraron titulares recientes en la web para esta consulta.';
     }
@@ -43,11 +42,11 @@ async function buscarEnDuckDuckGo(consulta) {
   }
 }
 
-// 2. Motor de análisis táctico en Groq (Llama 3.3 70B)
+// 2. Motor de análisis deportivo en Groq (Llama 3.3 70B)
 async function analizarConGroq(mensajeUsuario, datosWeb) {
   const horaColombia = new Date().toLocaleString('es-CO', { timeZone: 'America/Bogota' });
 
-  const promptSistema = `Eres un analista deportivo profesional de élite especializado exclusivamente en mercados de EQUIPOS (nunca jugadores individuales): Under de goles/puntos, tiros de esquina, tarjetas y hándicaps protegidos.
+  const promptSistema = `Eres un analista deportivo profesional especializado exclusivamente en mercados de EQUIPOS (nunca jugadores individuales): Under de goles/puntos, tiros de esquina, tarjetas y hándicaps protegidos.
 Hora actual en Colombia: ${horaColombia}.
 
 REGLAS OBLIGATORIAS:
@@ -89,12 +88,12 @@ REGLAS OBLIGATORIAS:
   return data.choices[0].message.content;
 }
 
-// Ruta de verificación en Render
+// Ruta principal de verificación
 app.get('/', (req, res) => {
   res.send('Servidor Deportivo Activo: DuckDuckGo + Groq Llama 3.3 70B');
 });
 
-// Ruta principal (/webhook y /analizar apuntan al mismo motor)
+// Controlador unificado para AutoResponder, POST y pruebas rápidas por navegador
 const manejarConsulta = async (req, res) => {
   try {
     const mensaje = req.body?.query?.message || req.body?.message || req.body?.text || req.query?.q;
