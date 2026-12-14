@@ -2,10 +2,8 @@ const express = require('express');
 const app = express();
 app.use(express.json());
 
-// Llave de Groq configurada en las variables de entorno de Render
 const GROQ_API_KEY = process.env.GROQ_API_KEY;
 
-// 1. Buscador web gratuito en DuckDuckGo sin dependencias externas
 async function buscarEnDuckDuckGo(consulta) {
   try {
     const query = encodeURIComponent(`${consulta} estadisticas ultimos partidos lesionados bajas hoy`);
@@ -42,7 +40,6 @@ async function buscarEnDuckDuckGo(consulta) {
   }
 }
 
-// 2. Consulta automática del modelo Llama activo en tu cuenta de Groq
 async function obtenerModeloActivo() {
   if (!GROQ_API_KEY) {
     throw new Error('Falta configurar la variable GROQ_API_KEY en Render.');
@@ -76,7 +73,6 @@ async function obtenerModeloActivo() {
   return modeloElegido;
 }
 
-// 3. Motor de análisis deportivo en Groq
 async function analizarConGroq(mensajeUsuario, datosWeb) {
   const modeloActivo = await obtenerModeloActivo();
   console.log(`Analizando con modelo activo de Groq: ${modeloActivo}`);
@@ -125,12 +121,10 @@ REGLAS OBLIGATORIAS:
   return data.choices[0].message.content;
 }
 
-// Ruta principal de verificación
 app.get('/', (req, res) => {
   res.send('Servidor Deportivo Activo: DuckDuckGo + Groq (Auto-Modelo Llama)');
 });
 
-// Controlador unificado para AutoResponder, POST y pruebas rápidas por navegador
 const manejarConsulta = async (req, res) => {
   try {
     const mensaje = req.body?.query?.message || req.body?.message || req.body?.text || req.query?.q;
@@ -148,4 +142,19 @@ const manejarConsulta = async (req, res) => {
     });
   } catch (error) {
     console.error('Error general:', error.message);
-    return
+    return res.status(500).json({
+      replies: [{ message: `⚠️ Error del servidor: ${error.message}` }],
+      error: error.message
+    });
+  }
+};
+
+app.post('/webhook', manejarConsulta);
+app.post('/analizar', manejarConsulta);
+app.get('/analizar', manejarConsulta);
+
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => {
+  console.log(`Bot deportivo escuchando en puerto ${PORT}`);
+});
+// FIN DEL ARCHIVO
