@@ -106,7 +106,7 @@ function obtenerGroqKeys() {
   return [...new Set(keys)];
 }
 
-// Consulta directa a Groq API usando EXCLUSIVAMENTE qwen/qwen3-8b
+// Consulta directa a Groq API detectando dinámicamente los modelos habilitados en la cuenta
 async function consultarGroq(systemPrompt, userPrompt) {
   const apiKeys = obtenerGroqKeys();
   if (apiKeys.length === 0) {
@@ -115,48 +115,90 @@ async function consultarGroq(systemPrompt, userPrompt) {
     throw err;
   }
 
-  const MODELO_UNICO = 'qwen/qwen3-8b';
   let ultimoError = null;
 
   for (const apiKey of apiKeys) {
+    let modelosDisponibles = [];
+
+    // 1. Consultar lista oficial de modelos activos en tu cuenta de Groq
     try {
-      const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
+      const respMod = await fetch('https://api.groq.com/openai/v1/models', {
         headers: {
           'Authorization': `Bearer ${apiKey}`,
           'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          model: MODELO_UNICO,
-          temperature: 0.3,
-          max_tokens: 1400,
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPrompt }
-          ]
-        })
+        }
       });
-
-      const data = await response.json();
-      if (!response.ok) {
-        ultimoError = new Error(data?.error?.message || `Error Groq HTTP ${response.status}`);
-        console.warn(`Error con ${MODELO_UNICO}:`, ultimoError.message);
-        continue;
-      }
-
-      const textoBruto = data?.choices?.[0]?.message?.content;
-      if (textoBruto) {
-        // Limpia etiquetas internas <think>...</think> si Qwen3 las incluye
-        const textoLimpio = textoBruto.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-        console.log(`Respuesta exitosa con modelo: ${MODELO_UNICO}`);
-        return textoLimpio || textoBruto.trim();
+      const dataMod = await respMod.json();
+      if (respMod.ok && Array.isArray(dataMod?.data)) {
+        modelosDisponibles = dataMod.data
+          .filter(m => m && m.active !== false && typeof m.id === 'string')
+          .map(m => m.id)
+          .filter(id => {
+            const l = id.toLowerCase();
+            return (l.includes('qwen') || l.includes('llama') || l.includes('gemma') || l.includes('mixtral') || l.includes('deepseek')) &&
+              !l.includes('whisper') && !l.includes('guard') && !l.includes('orpheus') && !l.includes('tts') && !l.includes('vision');
+          });
+      } else {
+        ultimoError = new Error(dataMod?.error?.message || `Error consultando modelos Groq (${respMod.status})`);
       }
     } catch (err) {
       ultimoError = err;
     }
+
+    // Prioriza qwen/qwen3-8b si está en la lista de tu cuenta, seguido por el resto de activos
+    modelosDisponibles.sort((a, b) => {
+      if (a === 'qwen/qwen3-8b') return -1;
+      if (b === 'qwen/qwen3-8b') return 1;
+      return 0;
+    });
+
+    if (modelosDisponibles.length === 0) {
+      modelosDisponibles = ['qwen/qwen3-8b', 'llama-3.3-70b-versatile', 'llama-3.1-8b-instant'];
+    }
+
+    console.log('Modelos activos detectados en Groq:', modelosDisponibles.join(', '));
+
+    // 2. Probar cada modelo activo hasta obtener respuesta válida
+    for (const modelo of modelosDisponibles) {
+      try {
+        const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${apiKey}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            model: modelo,
+            temperature: 0.3,
+            max_tokens: 1400,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt }
+            ]
+          })
+        });
+
+        const data = await response.json();
+        if (!response.ok) {
+          ultimoError = new Error(data?.error?.message || `Error Groq HTTP ${response.status}`);
+          console.warn(`Modelo ${modelo} rechazado: ${ultimoError.message}`);
+          continue;
+        }
+
+        const textoBruto = data?.choices?.[0]?.message?.content;
+        if (textoBruto) {
+          const textoLimpio = textoBruto.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+          console.log(`Respuesta exitosa con modelo: ${modelo}`);
+          return textoLimpio || textoBruto.trim();
+        }
+      } catch (err) {
+        ultimoError = err;
+        console.warn(`Fallo de conexión con ${modelo}:`, err.message);
+      }
+    }
   }
 
-  throw ultimoError || new Error(`No se pudo obtener respuesta de Groq con ${MODELO_UNICO}.`);
+  throw ultimoError || new Error('No se pudo obtener respuesta de Groq con ninguno de los modelos activos.');
 }
 
 // Motor principal de análisis multideporte (32 deportes | Filtro estricto 80% - 90%)
@@ -268,12 +310,9 @@ async function procesarPronostico(req, res) {
     });
   } catch (err) {
     console.error('Error en pronóstico:', err);
-    const status = err?.statusCode || (String(err?.message || '').includes('429') ? 429 : 500);
-    return res.status(status).json({
+    return res.status(500).json({
       ok: false,
-      error: status === 429
-        ? 'Límite de cuota alcanzado en Groq (429). Intenta nuevamente en unos segundos.'
-        : 'Error interno al procesar el pronóstico.',
+      error: 'Error interno al procesar el pronóstico.',
       detalle: err?.message || String(err)
     });
   }
@@ -281,7 +320,7 @@ async function procesarPronostico(req, res) {
 
 // Verificación de salud y limpieza manual de caché
 app.get('/health', (req, res) => {
-  return res.status(200).json({ ok: true, estado: 'Servidor multideporte Groq activo', modelo: 'qwen/qwen3-8b', cacheItems: cachePronosticos.size });
+  return res.status(200).json({ ok: true, estado: 'Servidor multideporte Groq activo', cacheItems: cachePronosticos.size });
 });
 
 app.get('/clear-cache', (req, res) => {
