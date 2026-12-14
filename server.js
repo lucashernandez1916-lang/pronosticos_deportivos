@@ -5,6 +5,13 @@ app.use(express.json());
 // Llave de Groq configurada en las variables de entorno de Render
 const GROQ_API_KEY = process.env.GROQ_API_KEY;
 
+// Modelos activos en Groq (principal rápido + respaldo)
+const MODELOS_GROQ = [
+  'llama-3.1-8b-instant',
+  'llama3-8b-8192',
+  'mixtral-8x7b-32768'
+];
+
 // 1. Buscador web gratuito en DuckDuckGo sin dependencias externas
 async function buscarEnDuckDuckGo(consulta) {
   try {
@@ -42,7 +49,7 @@ async function buscarEnDuckDuckGo(consulta) {
   }
 }
 
-// 2. Motor de análisis deportivo en Groq (Llama 3.3 70B)
+// 2. Motor de análisis deportivo en Groq con respaldo de modelos
 async function analizarConGroq(mensajeUsuario, datosWeb) {
   const horaColombia = new Date().toLocaleString('es-CO', { timeZone: 'America/Bogota' });
 
@@ -61,36 +68,44 @@ REGLAS OBLIGATORIAS:
    - Probabilidad (%) y Mercado recomendado (ej. Under 2.5 goles, Under 218.5 puntos, Hándicap +1.5)
    - Lectura clave (3 puntos concretos de por qué sale)`;
 
-  const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${GROQ_API_KEY}`,
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify({
-      model: 'llama-3.3-70b-versatile',
-      temperature: 0.2,
-      messages: [
-        { role: 'system', content: promptSistema },
-        {
-          role: 'user',
-          content: `CONSULTA / PARTIDOS:\n${mensajeUsuario}\n\nDATOS ENCONTRADOS EN DUCKDUCKGO:\n${datosWeb}`
-        }
-      ]
-    })
-  });
+  let ultimoError = 'No se pudo obtener respuesta de Groq.';
 
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(data.error?.message || 'Error en la API de Groq');
+  for (const modelo of MODELOS_GROQ) {
+    const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${GROQ_API_KEY}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        model: modelo,
+        temperature: 0.2,
+        messages: [
+          { role: 'system', content: promptSistema },
+          {
+            role: 'user',
+            content: `CONSULTA / PARTIDOS:\n${mensajeUsuario}\n\nDATOS ENCONTRADOS EN DUCKDUCKGO:\n${datosWeb}`
+          }
+        ]
+      })
+    });
+
+    const data = await response.json();
+
+    if (response.ok && data.choices?.[0]?.message?.content) {
+      return data.choices[0].message.content;
+    }
+
+    ultimoError = data.error?.message || `Fallo con modelo ${modelo}`;
+    console.warn(`Modelo ${modelo} falló: ${ultimoError}`);
   }
 
-  return data.choices[0].message.content;
+  throw new Error(ultimoError);
 }
 
 // Ruta principal de verificación
 app.get('/', (req, res) => {
-  res.send('Servidor Deportivo Activo: DuckDuckGo + Groq Llama 3.3 70B');
+  res.send('Servidor Deportivo Activo: DuckDuckGo + Groq Llama 3.1 8B');
 });
 
 // Controlador unificado para AutoResponder, POST y pruebas rápidas por navegador
