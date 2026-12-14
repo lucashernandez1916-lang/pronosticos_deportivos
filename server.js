@@ -42,8 +42,42 @@ async function buscarEnDuckDuckGo(consulta) {
   }
 }
 
-// 2. Motor de análisis deportivo en Groq (Llama 3.1 8B Instant)
+// 2. Consulta automática del modelo Llama disponible en tu cuenta de Groq
+async function obtenerModeloActivo() {
+  const response = await fetch('https://api.groq.com/openai/v1/models', {
+    headers: {
+      'Authorization': `Bearer ${GROQ_API_KEY}`
+    }
+  });
+
+  const data = await response.json();
+  if (!response.ok || !Array.isArray(data.data)) {
+    throw new Error(data.error?.message || 'No se pudo validar tu GROQ_API_KEY en Render.');
+  }
+
+  // Filtra solo modelos de chat (descarta whisper de audio y guard)
+  const modelosChat = data.data
+    .map(m => m.id)
+    .filter(id => !id.includes('whisper') && !id.includes('guard') && !id.includes('tts'));
+
+  const modeloElegido =
+    modelosChat.find(id => id.includes('llama-3.3-70b')) ||
+    modelosChat.find(id => id.includes('llama-3.1-8b')) ||
+    modelosChat.find(id => id.includes('llama')) ||
+    modelosChat[0];
+
+  if (!modeloElegido) {
+    throw new Error('Tu cuenta de Groq no tiene modelos de texto activos.');
+  }
+
+  return modeloElegido;
+}
+
+// 3. Motor de análisis deportivo en Groq
 async function analizarConGroq(mensajeUsuario, datosWeb) {
+  const modeloActivo = await obtenerModeloActivo();
+  console.log(`Analizando con modelo activo de Groq: ${modeloActivo}`);
+
   const horaColombia = new Date().toLocaleString('es-CO', { timeZone: 'America/Bogota' });
 
   const promptSistema = `Eres un analista deportivo profesional especializado exclusivamente en mercados de EQUIPOS (nunca jugadores individuales): Under de goles/puntos, tiros de esquina, tarjetas y hándicaps protegidos.
@@ -68,7 +102,7 @@ REGLAS OBLIGATORIAS:
       'Content-Type': 'application/json'
     },
     body: JSON.stringify({
-      model: 'llama-3.1-8b-instant',
+      model: modeloActivo,
       temperature: 0.2,
       messages: [
         { role: 'system', content: promptSistema },
@@ -90,7 +124,7 @@ REGLAS OBLIGATORIAS:
 
 // Ruta principal de verificación
 app.get('/', (req, res) => {
-  res.send('Servidor Deportivo Activo: DuckDuckGo + Groq Llama 3.1 8B Instant');
+  res.send('Servidor Deportivo Activo: DuckDuckGo + Groq (Auto-Modelo Llama)');
 });
 
 // Controlador unificado para AutoResponder, POST y pruebas rápidas por navegador
@@ -112,18 +146,4 @@ const manejarConsulta = async (req, res) => {
   } catch (error) {
     console.error('Error general:', error.message);
     return res.status(500).json({
-      replies: [{ message: `⚠️ Error del servidor: ${error.message}` }],
-      error: error.message
-    });
-  }
-};
-
-app.post('/webhook', manejarConsulta);
-app.post('/analizar', manejarConsulta);
-app.get('/analizar', manejarConsulta);
-
-const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => {
-  console.log(`Bot deportivo escuchando en puerto ${PORT}`);
-});
-
+      replies
