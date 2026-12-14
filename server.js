@@ -2,118 +2,128 @@ const express = require('express');
 const app = express();
 app.use(express.json());
 
+// Tu llave de Groq configurada en Render (GROQ_API_KEY)
 const GROQ_API_KEY = process.env.GROQ_API_KEY;
 
-// Modelos oficiales activos en Groq (si uno falla, pasa automático al siguiente)
-const MODELOS_GROQ = [
-  'llama-3.3-70b-versatile',
-  'openai/gpt-oss-120b',
-  'qwen/qwen3-32b'
-];
+// 1. Buscador web gratuito en DuckDuckGo sin librerías externas ni API Keys
+async function buscarEnDuckDuckGo(consulta) {
+  try {
+    const query = encodeURIComponent(`${consulta} estadisticas ultimos partidos lesionados bajas hoy`);
+    const url = `https://html.duckduckgo.com/html/?q=${query}`;
 
-const SYSTEM_PROMPT = `
-Eres un analista deportivo profesional de élite y apostador experto en estadísticas avanzadas (enfocado en mercados de equipos, totales Under/Over, hándicaps protegidos, córners, tarjetas, tiros al arco y periodos/cuartos).
-Trabajas siempre con la hora oficial de Colombia (America/Bogota, UTC-5).
-
-REGLAS ESTRICTAS:
-1. COBERTURA: Analizas hasta 30 deportes (Fútbol, NBA, NHL, MLB, Tenis, Tenis de mesa, NFL, Voleibol, Rugby, Dardos, etc.).
-2. METODOLOGÍA: Evalúa cada partido con visión de Director Técnico (táctica y ritmo), Entrenador (fatiga, rotaciones, bajas) y Analista de Datos (últimos 10 partidos y últimos 10 días).
-3. PROBABILIDAD Y FILTRO UNDER (1% a 99%):
-   - Asigna siempre un porcentaje estimado (1% a 99%) a cada selección.
-   - Si la línea principal está por debajo del 70%, evalúa automáticamente la alternativa hacia el UNDER o hándicap protegido.
-   - Jugadas estrella: entre 70% y 99%.
-4. ENFOQUE EN EQUIPOS: Prioriza mercados de equipos y partido (ganador/empate protegido, Under/Over de equipo o partido, córners, tarjetas, tiros, cuartos/periodos). En NBA valida confirmaciones 1 hora antes del salto inicial.
-5. TOP 3 DEL DÍA: Si piden la jornada de hoy, destaca el **TOP 3 DE JUGADAS DEL DÍA** (70%-99%).
-6. FORMATO WHATSAPP: Responde en español, directo al grano, con viñetas limpias y fácil de leer en celular.
-`;
-
-async function consultarGroq(userMessage, fechaColombia) {
-  let ultimoError = '';
-
-  for (const modelo of MODELOS_GROQ) {
-    try {
-      const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${GROQ_API_KEY}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          model: modelo,
-          messages: [
-            {
-              role: 'system',
-              content: `${SYSTEM_PROMPT}\nFecha y hora actual en Colombia: ${fechaColombia}.`
-            },
-            {
-              role: 'user',
-              content: userMessage
-            }
-          ],
-          temperature: 0.3,
-          max_tokens: 1024
-        })
-      });
-
-      const data = await response.json();
-
-      if (response.ok && data?.choices?.[0]?.message?.content) {
-        return data.choices[0].message.content.trim();
+    const response = await fetch(url, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        'Accept-Language': 'es-ES,es;q=0.9,en;q=0.8'
       }
+    });
 
-      ultimoError = data?.error?.message || `HTTP ${response.status}`;
-      console.warn(`Modelo ${modelo} falló: ${ultimoError}`);
-    } catch (err) {
-      ultimoError = err.message;
-      console.warn(`Error de red con ${modelo}: ${ultimoError}`);
+    const html = await response.text();
+
+    // Extraemos títulos y fragmentos limpios de los primeros 6 resultados
+    const bloques = html.split('class="result__body"').slice(1, 7);
+    if (bloques.length === 0) {
+      return 'No se encontraron titulares recientes en la web para esta consulta.';
     }
-  }
 
-  throw new Error(ultimoError);
+    const resultados = bloques.map((bloque, index) => {
+      const tituloMatch = bloque.match(/class="result__a"[^>]*>([\s\S]*?)<\/a>/);
+      const snippetMatch = bloque.match(/class="result__snippet"[^>]*>([\s\S]*?)<\/a>/);
+
+      const titulo = tituloMatch ? tituloMatch[1].replace(/<[^>]+>/g, '').trim() : 'Sin título';
+      const descripcion = snippetMatch ? snippetMatch[1].replace(/<[^>]+>/g, '').trim() : '';
+
+      return `[Fuente ${index + 1}] ${titulo}: ${descripcion}`;
+    });
+
+    return resultados.join('\n');
+  } catch (error) {
+    console.error('Error en DuckDuckGo:', error.message);
+    return 'No se pudo conectar con la búsqueda web en este momento.';
+  }
 }
 
+// 2. Motor de análisis táctico en Groq (Llama 3.3 70B)
+async function analizarConGroq(mensajeUsuario, datosWeb) {
+  const horaColombia = new Date().toLocaleString('es-CO', { timeZone: 'America/Bogota' });
+
+  const promptSistema = `Eres un analista deportivo profesional de élite especializado exclusivamente en mercados de EQUIPOS (nunca jugadores individuales): Under de goles/puntos, tiros de esquina, tarjetas y hándicaps protegidos.
+Hora actual en Colombia: ${horaColombia}.
+
+REGLAS OBLIGATORIAS:
+1. Usa los DATOS WEB EN VIVO adjuntos como fuente principal. Si falta información crítica de hoy (bajas de última hora, quintetos o alineaciones), dilo claramente sin inventar datos.
+2. Evalúa en cada partido: racha de los últimos 10 juegos, fatiga/viajes, lesionados, ritmo ofensivo/defensivo y desglose por tiempos/cuartos/periodos.
+3. Califica cada selección de 1% a 99%:
+   - 70% a 99%: Selección fuerte / Top Pick.
+   - Menos de 70%: Prioriza líneas de Under conservadoras o descarta.
+4. Si el usuario envía varios partidos o pide cartelera, entrega un TOP 3 DE JUGADAS DEL DÍA ordenadas por probabilidad.
+5. Formato de respuesta directo, sin relleno, en español:
+   - Partido y Hora Colombia
+   - Probabilidad (%) y Mercado recomendado (ej. Under 2.5 goles, Under 218.5 puntos, Hándicap +1.5)
+   - Lectura clave (3 puntos concretos de por qué sale)`;
+
+  const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${GROQ_API_KEY}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+      model: 'llama-3.3-70b-versatile',
+      temperature: 0.2,
+      messages: [
+        { role: 'system', content: promptSistema },
+        {
+          role: 'user',
+          content: `CONSULTA / PARTIDOS:\n${mensajeUsuario}\n\nDATOS ENCONTRADOS EN DUCKDUCKGO:\n${datosWeb}`
+        }
+      ]
+    })
+  });
+
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(data.error?.message || 'Error en la API de Groq');
+  }
+
+  return data.choices[0].message.content;
+}
+
+// Ruta de verificación en Render
 app.get('/', (req, res) => {
-  res.send('Bot Deportivo Activo');
+  res.send('Servidor Deportivo Activo: DuckDuckGo + Groq Llama 3.3 70B');
 });
 
-// Responde tanto si AutoResponder apunta a /webhook como si apunta a la raíz /
-app.post(['/', '/webhook'], async (req, res) => {
+// Ruta principal (/webhook y /analizar apuntan al mismo motor)
+const manejarConsulta = async (req, res) => {
   try {
-    const userMessage = req.body?.query?.message || req.body?.message || '';
+    const mensaje = req.body?.query?.message || req.body?.message || req.body?.text || req.query?.q;
 
-    if (!userMessage.trim()) {
-      return res.json({
-        replies: [{ message: 'Envíame el partido, liga o deporte que quieres analizar hoy.' }]
-      });
+    if (!mensaje) {
+      return res.status(400).json({ error: 'Envía el partido o consulta en el mensaje.' });
     }
 
-    if (!GROQ_API_KEY) {
-      return res.json({
-        replies: [{ message: 'Falta configurar GROQ_API_KEY en las variables de entorno de Render.' }]
-      });
-    }
-
-    const fechaColombia = new Date().toLocaleString('es-CO', {
-      timeZone: 'America/Bogota',
-      dateStyle: 'full',
-      timeStyle: 'short'
-    });
-
-    const respuestaIA = await consultarGroq(userMessage, fechaColombia);
+    const datosWeb = await buscarEnDuckDuckGo(mensaje);
+    const analisis = await analizarConGroq(mensaje, datosWeb);
 
     return res.json({
-      replies: [{ message: respuestaIA }]
+      replies: [{ message: analisis }],
+      reply: analisis
     });
   } catch (error) {
-    console.error('Error total:', error.message);
-    return res.json({
-      replies: [{ message: `Error en Groq: ${error.message}` }]
+    console.error('Error general:', error.message);
+    return res.status(500).json({
+      replies: [{ message: `⚠️ Error del servidor: ${error.message}` }],
+      error: error.message
     });
   }
-});
+};
+
+app.post('/webhook', manejarConsulta);
+app.post('/analizar', manejarConsulta);
+app.get('/analizar', manejarConsulta);
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
-  console.log(`Servidor corriendo en puerto ${PORT}`);
+  console.log(`Bot deportivo escuchando en puerto ${PORT}`);
 });
-
