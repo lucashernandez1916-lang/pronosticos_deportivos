@@ -39,6 +39,17 @@
             cursor: pointer; margin-top: 8px;
         }
         button.btn-primary:disabled { background: #475569; cursor: not-allowed; }
+        button.btn-gemini {
+            width: 100%; padding: 13px; border-radius: 10px; border: 1px solid #0ea5e9;
+            background: #0f2942; color: #7dd3fc; font-size: 0.98rem; font-weight: bold;
+            cursor: pointer; margin-top: 10px;
+        }
+        button.btn-gemini:disabled { background: #334155; color: #94a3b8; border-color: #475569; cursor: not-allowed; }
+        .panel-gemini {
+            margin-top: 12px; padding: 14px; border-radius: 10px;
+            background: #132238; border: 1px solid #0284c7;
+            display: none; white-space: pre-wrap; line-height: 1.5; font-size: 0.92rem; color: #e0f2fe;
+        }
         #resultado {
             margin-top: 18px; padding: 16px; border-radius: 10px;
             background: #1e293b; border: 1px solid #334155;
@@ -128,9 +139,21 @@
             <input type="text" id="notas" placeholder="Ej. Analizar línea +2.5 goles o remates del delantero">
         </div>
 
+        <!-- Botón de Gemini para revisar la jugada ANTES de sacar las recomendaciones -->
+        <button class="btn-gemini" id="btn-gemini-jugada" type="button" onclick="revisarConGemini('jugada')">
+            Consultar con IA de Gemini esta jugada
+        </button>
+        <div id="panel-gemini-jugada" class="panel-gemini"></div>
+
         <button class="btn-primary" id="btn-consultar" onclick="generarPronostico()">Analizar y Sacar Mejor Jugada</button>
 
         <div id="resultado"></div>
+
+        <!-- Botón de Gemini MÁS ABAJO para revisar estadísticas -->
+        <button class="btn-gemini" id="btn-gemini-estadisticas" type="button" onclick="revisarConGemini('estadisticas')">
+            Revisar estadísticas con Gemini AI
+        </button>
+        <div id="panel-gemini-estadisticas" class="panel-gemini"></div>
     </div>
 
     <script>
@@ -184,6 +207,55 @@
             document.getElementById('captura').value = '';
             document.getElementById('preview-container').style.display = 'none';
             document.getElementById('preview-img').src = '';
+        }
+
+        async function revisarConGemini(modo) {
+            const esEstadisticas = modo === 'estadisticas';
+            const btn = document.getElementById(esEstadisticas ? 'btn-gemini-estadisticas' : 'btn-gemini-jugada');
+            const panel = document.getElementById(esEstadisticas ? 'panel-gemini-estadisticas' : 'panel-gemini-jugada');
+
+            const deporte = document.getElementById('deporte').value;
+            const partido = document.getElementById('partido').value.trim();
+            const mercado = document.getElementById('mercado').value;
+            const notas = document.getElementById('notas').value.trim();
+            const resultadoPrevio = document.getElementById('resultado').innerText.trim();
+
+            if (!partido && !imagenBase64 && !notas && !resultadoPrevio) {
+                alert('Escribe el partido/jugada o sube un pantallazo para consultar con Gemini.');
+                return;
+            }
+
+            btn.disabled = true;
+            panel.style.display = 'block';
+            panel.innerText = esEstadisticas
+                ? 'Consultando estadísticas con Gemini AI...'
+                : 'Consultando con IA de Gemini esta jugada...';
+
+            const consultaArmada = [
+                deporte ? `Deporte: ${deporte}` : '',
+                partido ? `Partido/Equipos: ${partido}` : '',
+                mercado ? `Mercado: ${mercado}` : '',
+                notas ? `Notas/Línea: ${notas}` : '',
+                (esEstadisticas && resultadoPrevio) ? `Contexto/Jugadas: ${resultadoPrevio}` : ''
+            ].filter(Boolean).join(' | ');
+
+            try {
+                const response = await fetch(`${API_BASE}/api/gemini-revisar`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        modo,
+                        consulta: consultaArmada,
+                        imagen: imagenBase64
+                    })
+                });
+                const data = await response.json();
+                panel.innerText = data.respuesta || data.text || data.error || 'Sin respuesta de Gemini.';
+            } catch (err) {
+                panel.innerText = 'Error al conectar con Gemini: ' + err.message;
+            } finally {
+                btn.disabled = false;
+            }
         }
 
         async function generarPronostico() {
