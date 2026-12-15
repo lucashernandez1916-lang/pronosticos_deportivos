@@ -19,6 +19,11 @@ app.use(express.urlencoded({ extended: true, limit: '25mb' }));
 const CACHE_TTL_MS = 30 * 60 * 1000;
 const cachePronosticos = new Map();
 
+// Estado del reloj / latido cada 10 segundos
+const INTERVALO_LATIDO_MS = 10 * 1000;
+let totalLatidos = 0;
+let ultimoLatido = null;
+
 function obtenerDeCache(clave) {
   const entrada = cachePronosticos.get(clave);
   if (!entrada) return null;
@@ -643,7 +648,12 @@ app.get('/health', (req, res) => {
     modeloGemini: MODELO_GEMINI_FLASH,
     modelosRespaldo: MODELOS_OPENROUTER,
     horaColombia: obtenerFechaHoraColombia(),
-    cacheItems: cachePronosticos.size
+    cacheItems: cachePronosticos.size,
+    latidos10s: {
+      intervaloMs: INTERVALO_LATIDO_MS,
+      totalLatidos,
+      ultimoLatido
+    }
   });
 });
 
@@ -706,4 +716,20 @@ app.use((req, res) => {
 
 app.listen(PORT, () => {
   console.log(`Servidor OpenRouter + Gemini APK multideporte activo en puerto ${PORT} | ${obtenerFechaHoraColombia()}`);
+
+  const baseUrl = process.env.RENDER_EXTERNAL_URL || process.env.APP_URL || `http://127.0.0.1:${PORT}`;
+  const healthUrl = `${baseUrl.replace(/\/+$/, '')}/health`;
+
+  // Reloj / latido cada 10 segundos para mantener el proceso en movimiento
+  setInterval(async () => {
+    try {
+      const resp = await fetch(healthUrl, { method: 'GET' });
+      if (resp.ok) {
+        totalLatidos += 1;
+        ultimoLatido = obtenerFechaHoraColombia();
+      }
+    } catch (_) {
+      // Ignora errores transitorios si el servicio está arrancando
+    }
+  }, INTERVALO_LATIDO_MS);
 });
