@@ -3,93 +3,230 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Pronósticos Deportivos AI</title>
+    <title>IA Pro 32 Deportes - Pronósticos</title>
     <style>
-        * { box-sizing: border-box; margin: 0; padding: 0; font-family: sans-serif; }
-        body { background: #0f172a; color: #f8fafc; padding: 20px; }
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+        body { background: #0f172a; color: #f8fafc; padding: 16px; }
         .container { max-width: 600px; margin: 0 auto; }
-        h1 { text-align: center; margin-bottom: 20px; color: #38bdf8; }
-        .form-group { margin-bottom: 15px; }
-        label { display: block; margin-bottom: 5px; font-size: 0.9rem; color: #94a3b8; }
-        input, select { width: 100%; padding: 12px; border-radius: 8px; border: 1px solid #334155; background: #1e293b; color: white; font-size: 1rem; }
-        button { width: 100%; padding: 15px; border-radius: 8px; border: none; background: #2563eb; color: white; font-size: 1rem; font-weight: bold; cursor: pointer; margin-top: 10px; }
-        button:hover { background: #1d4ed8; }
-        #resultado, #cargar-imagenes { margin-top: 20px; padding: 15px; border-radius: 8px; background: #1e293b; display: none; white-space: pre-wrap; line-height: 1.5; }
-        .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-top: 20px; }
-        .gallery img { width: 100%; height: auto; border-radius: 8px; }
+        h1 { text-align: center; margin-bottom: 6px; color: #38bdf8; font-size: 1.5rem; }
+        .subtitle { text-align: center; color: #94a3b8; font-size: 0.85rem; margin-bottom: 18px; }
+        .form-group { margin-bottom: 14px; }
+        label { display: block; margin-bottom: 6px; font-size: 0.9rem; color: #cbd5e1; font-weight: 600; }
+        input, select, textarea {
+            width: 100%; padding: 12px; border-radius: 10px;
+            border: 1px solid #334155; background: #1e293b; color: #fff; font-size: 1rem;
+        }
+        input:focus, select:focus, textarea:focus { outline: none; border-color: #38bdf8; }
+        .alerta-nba {
+            display: none; background: #422006; border: 1px solid #f59e0b;
+            color: #fde68a; padding: 10px 12px; border-radius: 8px;
+            font-size: 0.85rem; margin-bottom: 14px;
+        }
+        .upload-box {
+            border: 2px dashed #38bdf8; border-radius: 10px; padding: 14px;
+            text-align: center; background: #1e293b; cursor: pointer;
+        }
+        .upload-box input[type="file"] { display: none; }
+        #preview-container { margin-top: 10px; display: none; text-align: center; }
+        #preview-img { max-width: 100%; max-height: 220px; border-radius: 8px; border: 1px solid #475569; }
+        .btn-remove {
+            background: #dc2626; color: white; border: none; padding: 6px 12px;
+            border-radius: 6px; font-size: 0.8rem; margin-top: 6px; cursor: pointer; width: auto;
+        }
+        button.btn-primary {
+            width: 100%; padding: 15px; border-radius: 10px; border: none;
+            background: #2563eb; color: white; font-size: 1.05rem; font-weight: bold;
+            cursor: pointer; margin-top: 8px;
+        }
+        button.btn-primary:disabled { background: #475569; cursor: not-allowed; }
+        #resultado {
+            margin-top: 18px; padding: 16px; border-radius: 10px;
+            background: #1e293b; border: 1px solid #334155;
+            display: none; white-space: pre-wrap; line-height: 1.55; font-size: 0.95rem;
+        }
     </style>
 </head>
 <body>
     <div class="container">
-        <h1>Pronósticos Deportivos</h1>
+        <h1>IA Pro 32 Deportes</h1>
+        <p class="subtitle">Análisis estadístico últimos 10 partidos (70% - 99%)</p>
+
         <div class="form-group">
-            <label>Deporte</label>
-            <input type="text" id="deportes" placeholder="Ej. Fútbol, NBA, NHL, Tenis">
-        </div>
-        <div class="form-group">
-            <label>Mercado</label>
-            <select id="mercado">
-                <option value="Under de Equipo">Under de Equipo</option>
-                <option value="Under de Partido">Under de Partido</option>
+            <label for="deporte">1. Selecciona el Deporte</label>
+            <select id="deporte" onchange="verificarNBA()">
+                <option value="Fútbol">Fútbol</option>
+                <option value="Baloncesto NBA">Baloncesto (NBA)</option>
+                <option value="Baloncesto Internacional">Baloncesto Internacional</option>
+                <option value="Tenis">Tenis</option>
+                <option value="Béisbol MLB">Béisbol (MLB)</option>
+                <option value="Fútbol Americano NFL">Fútbol Americano (NFL)</option>
+                <option value="Hockey sobre Hielo NHL">Hockey sobre Hielo (NHL)</option>
+                <option value="Voleibol">Voleibol</option>
+                <option value="Balonmano">Balonmano</option>
+                <option value="Tenis de Mesa">Tenis de Mesa</option>
+                <option value="Bádminton">Bádminton</option>
+                <option value="Fútbol Sala">Fútbol Sala</option>
+                <option value="Fútbol Playa">Fútbol Playa</option>
+                <option value="Rugby Union">Rugby Union</option>
+                <option value="Rugby League">Rugby League</option>
+                <option value="Críquet">Críquet</option>
+                <option value="Boxeo">Boxeo</option>
+                <option value="MMA / UFC">MMA / UFC</option>
+                <option value="Fórmula 1">Fórmula 1</option>
+                <option value="MotoGP">MotoGP</option>
+                <option value="Ciclismo">Ciclismo</option>
+                <option value="Golf">Golf</option>
+                <option value="Snooker">Snooker</option>
+                <option value="Dardos">Dardos</option>
+                <option value="Waterpolo">Waterpolo</option>
+                <option value="Hockey sobre Césped">Hockey sobre Césped</option>
+                <option value="Vóley Playa">Vóley Playa</option>
+                <option value="Bandy">Bandy</option>
+                <option value="Floorball">Floorball</option>
+                <option value="Netball">Netball</option>
+                <option value="eSports">eSports</option>
+                <option value="Otro Deporte">Otro Deporte (Escribir abajo)</option>
             </select>
         </div>
-        <div class="form-group">
-            <label>Equipo o Partido</label>
-            <input type="text" id="partido" placeholder="Ej. Bucaramanga vs Santa Fe">
+
+        <div id="alerta-nba" class="alerta-nba">
+            ⚠️ <strong>Aviso NBA:</strong> Para máxima precisión con bajas y quintetos confirmados, consulta siempre <strong>1 hora antes</strong> del inicio del partido.
         </div>
-        <button onclick="generarPronostico()">Consultar Pronóstico</button>
+
+        <div class="form-group">
+            <label for="partido">2. Partido, Equipos o Jugadores</label>
+            <input type="text" id="partido" placeholder="Ej. Medellín vs Nacional / Lakers vs Celtics">
+        </div>
+
+        <div class="form-group">
+            <label for="mercado">3. Mercado a Analizar</label>
+            <select id="mercado">
+                <option value="Mejor Jugada Global (70% - 99%)">Mejor Jugada Global (70% - 99%)</option>
+                <option value="Remates / Tiros a Puerta / Puntos">Remates / Tiros / Puntos (Equipos y Jugadores)</option>
+                <option value="Over / Under (Goles, Puntos, Juegos)">Over / Under (Más / Menos)</option>
+                <option value="Ganador / Doble Oportunidad / Hándicap">Ganador / Doble Oportunidad / Hándicap</option>
+                <option value="Córners / Tarjetas / Estadísticas">Córners / Tarjetas / Estadísticas</option>
+                <option value="Analizar Cuotas de la Imagen">Analizar Cuotas de la Captura de Pantalla</option>
+            </select>
+        </div>
+
+        <div class="form-group">
+            <label>4. Captura de Bwin / Casa de Apuestas (Opcional)</label>
+            <label class="upload-box" for="captura">
+                📸 Toca aquí para subir o tomar pantallazo
+                <input type="file" id="captura" accept="image/*" onchange="procesarImagen(event)">
+            </label>
+            <div id="preview-container">
+                <img id="preview-img" src="" alt="Vista previa">
+                <br>
+                <button type="button" class="btn-remove" onclick="quitarImagen()">Quitar imagen</button>
+            </div>
+        </div>
+
+        <div class="form-group">
+            <label for="notas">5. Notas o Línea Específica (Opcional)</label>
+            <input type="text" id="notas" placeholder="Ej. Analizar línea +2.5 goles o remates del delantero">
+        </div>
+
+        <button class="btn-primary" id="btn-consultar" onclick="generarPronostico()">Analizar y Sacar Mejor Jugada</button>
 
         <div id="resultado"></div>
-        <button id="btn-imagenes" style="background:#0d9488;" onclick="cargarImagenes()">Ver Imágenes de Análisis</button>
-        <div id="cargar-imagenes" class="gallery"></div>
     </div>
 
     <script>
+        // URL base: si abre en APK (localhost) apunta a Render; si abre en web usa su mismo dominio
+        const RENDER_URL = 'https://pronosticos-deportivos.onrender.com';
+        const API_BASE = (window.location.hostname === 'localhost' || window.location.protocol === 'capacitor:')
+            ? RENDER_URL
+            : '';
+
+        let imagenBase64 = null;
+
+        function verificarNBA() {
+            const deporte = document.getElementById('deporte').value;
+            const alerta = document.getElementById('alerta-nba');
+            alerta.style.display = (deporte === 'Baloncesto NBA') ? 'block' : 'none';
+        }
+
+        function procesarImagen(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const img = new Image();
+                img.onload = function() {
+                    // Comprimir imagen a máximo 1024px para subida rápida desde celular
+                    const canvas = document.createElement('canvas');
+                    const maxDim = 1024;
+                    let w = img.width;
+                    let h = img.height;
+                    if (w > maxDim || h > maxDim) {
+                        if (w > h) { h = Math.round(h * maxDim / w); w = maxDim; }
+                        else { w = Math.round(w * maxDim / h); h = maxDim; }
+                    }
+                    canvas.width = w;
+                    canvas.height = h;
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0, w, h);
+
+                    imagenBase64 = canvas.toDataURL('image/jpeg', 0.8);
+                    document.getElementById('preview-img').src = imagenBase64;
+                    document.getElementById('preview-container').style.display = 'block';
+                };
+                img.src = e.target.result;
+            };
+            reader.readAsDataURL(file);
+        }
+
+        function quitarImagen() {
+            imagenBase64 = null;
+            document.getElementById('captura').value = '';
+            document.getElementById('preview-container').style.display = 'none';
+            document.getElementById('preview-img').src = '';
+        }
+
         async function generarPronostico() {
+            const btn = document.getElementById('btn-consultar');
             const resDiv = document.getElementById('resultado');
+            const deporte = document.getElementById('deporte').value;
+            const partido = document.getElementById('partido').value.trim();
+            const mercado = document.getElementById('mercado').value;
+            const notas = document.getElementById('notas').value.trim();
+
+            if (!partido && !imagenBase64) {
+                alert('Escribe el partido/equipo o sube un pantallazo para analizar.');
+                return;
+            }
+
+            btn.disabled = true;
+            btn.innerText = 'Analizando estadísticas...';
             resDiv.style.display = 'block';
-            resDiv.innerText = 'Consultando a la IA...';
+            resDiv.innerText = 'Consultando los últimos 10 partidos y calculando probabilidades (70% - 99%)...';
 
             const payload = {
-                deportes: document.getElementById('deportes').value,
-                mercado: document.getElementById('mercado').value,
-                partido: document.getElementById('partido').value,
-                equipo: document.getElementById('partido').value
+                deporte: deporte,
+                deportes: deporte,
+                partido: partido || 'Ver imagen adjunta',
+                equipo: partido || 'Ver imagen adjunta',
+                mercado: mercado,
+                notas: notas,
+                imagen: imagenBase64
             };
 
             try {
-                const response = await fetch('/api/pronostico', {
+                const response = await fetch(`${API_BASE}/api/pronostico`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(payload)
                 });
                 const data = await response.json();
-                resDiv.innerText = data.pronostico || JSON.stringify(data);
+                resDiv.innerText = data.respuesta || data.pronostico || data.text || JSON.stringify(data);
             } catch (err) {
                 resDiv.innerText = 'Error al conectar con el servidor: ' + err.message;
-            }
-        }
-
-        async function cargarImagenes() {
-            const galeria = document.getElementById('cargar-imagenes');
-            galeria.style.display = 'grid';
-            galeria.innerHTML = 'Cargando imágenes...';
-
-            try {
-                const response = await fetch('/api/images');
-                const data = await response.json();
-                galeria.innerHTML = '';
-                if (data.imagenes && data.imagenes.length > 0) {
-                    data.imagenes.forEach(img => {
-                        const elem = document.createElement('img');
-                        elem.src = img;
-                        galeria.appendChild(elem);
-                    });
-                } else {
-                    galeria.innerHTML = 'No se encontraron imágenes.';
-                }
-            } catch (err) {
-                galeria.innerHTML = 'Error al cargar imágenes.';
+            } finally {
+                btn.disabled = false;
+                btn.innerText = 'Analizar y Sacar Mejor Jugada';
             }
         }
     </script>
