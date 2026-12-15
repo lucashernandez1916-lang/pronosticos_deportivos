@@ -151,13 +151,76 @@ function obtenerOpenRouterKeys() {
   return [...new Set(keys)];
 }
 
+// Llaves directas de Google Gemini API (GEMINI_API_KEY) configuradas en Render
+function obtenerGeminiApiKeys() {
+  const keys = [
+    process.env.GEMINI_API_KEY,
+    process.env.GOOGLE_API_KEY
+  ].filter(Boolean);
+  return [...new Set(keys)];
+}
+
+// Modelo Gemini configurado en el código
+const MODELO_GEMINI_FLASH = process.env.GEMINI_MODEL || 'gemini-3.5-flash';
+
 // Modelos multimodales en OpenRouter con respaldo en cascada
 const MODELOS_OPENROUTER = [
   process.env.OPENROUTER_MODEL,
-  'google/gemini-2.5-flash',
+  `google/${MODELO_GEMINI_FLASH}`,
   'openai/gpt-4o-mini',
   'qwen/qwen2.5-vl-72b-instruct:free'
 ].filter(Boolean);
+
+// Respaldo directo a la API oficial de Gemini (segunda alternativa)
+async function consultarGeminiDirecto({ systemInstruction, promptTexto, imagenObj = null, temperature = 0.1, maxTokens = 1800 }) {
+  const geminiKeys = obtenerGeminiApiKeys();
+  if (geminiKeys.length === 0) return null;
+
+  const parts = [{ text: promptTexto }];
+  if (imagenObj && imagenObj.data) {
+    parts.push({
+      inline_data: {
+        mime_type: imagenObj.mimeType || 'image/jpeg',
+        data: imagenObj.data
+      }
+    });
+  }
+
+  for (const apiKey of geminiKeys) {
+    try {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(MODELO_GEMINI_FLASH)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          system_instruction: { parts: [{ text: systemInstruction }] },
+          contents: [{ role: 'user', parts }],
+          generationConfig: {
+            temperature,
+            maxOutputTokens: maxTokens
+          }
+        })
+      });
+
+      const data = await response.json();
+      if (!response.ok) {
+        console.warn(`Gemini API directa (${MODELO_GEMINI_FLASH}) error ${response.status}:`, data?.error?.message || '');
+        continue;
+      }
+
+      const texto = data?.candidates?.[0]?.content?.parts
+        ?.map(p => p?.text || '')
+        .join('\n')
+        .trim();
+
+      if (texto) return texto;
+    } catch (err) {
+      console.warn(`Error de red en Gemini API directa (${MODELO_GEMINI_FLASH}):`, err.message);
+    }
+  }
+
+  return null;
+}
 
 // =========================================================================
 // AGENTE AUTÓNOMO DEPORTIVO BWIN (100% FIEL AL PANTALLAZO + BÚSQUEDA WEB)
@@ -169,8 +232,10 @@ async function ejecutarAgenteDeportivoBwin({ textoUsuario = '', imagenObj = null
   }
 
   const apiKeys = obtenerOpenRouterKeys();
-  if (apiKeys.length === 0) {
-    const err = new Error('Falta configurar OPENROUTER_API_KEY en las variables de entorno de Render.');
+  const geminiKeys = obtenerGeminiApiKeys();
+
+  if (apiKeys.length === 0 && geminiKeys.length === 0) {
+    const err = new Error('Falta configurar OPENROUTER_API_KEY o GEMINI_API_KEY en las variables de entorno de Render.');
     err.statusCode = 500;
     throw err;
   }
@@ -310,7 +375,138 @@ REGLA SUPREMA DE FIDELIDAD A LA IMAGEN (CERO DESVÍOS):
     }
   }
 
-  throw ultimoError || new Error('No se pudo procesar el pantallazo en el Agente Deportivo vía OpenRouter.');
+  // Segunda alternativa: API directa de Gemini (GEMINI_API_KEY)
+  const respuestaGeminiDirecto = await consultarGeminiDirecto({
+    systemInstruction,
+    promptTexto: promptUsuario,
+    imagenObj,
+    temperature: 0.0,
+    maxTokens: 2500
+  });
+
+  if (respuestaGeminiDirecto) {
+    return respuestaGeminiDirecto;
+  }
+
+  throw ultimoError || new Error('No se pudo procesar el pantallazo en OpenRouter ni en Gemini API directa.');
+}
+
+// =========================================================================
+// REVISIÓN CON GEMINI AI (BOTONES: "jugada" ANTES DE LAS 3 Y "estadisticas" ABAJO)
+// =========================================================================
+async function ejecutarRevisionGeminiAI({ modo = 'jugada', textoUsuario = '', imagenObj = null }) {
+  const apiKeys = obtenerOpenRouterKeys();
+  const geminiKeys = obtenerGeminiApiKeys();
+
+  if (apiKeys.length === 0 && geminiKeys.length === 0) {
+    const err = new Error('Falta configurar OPENROUTER_API_KEY o GEMINI_API_KEY en las variables de entorno de Render.');
+    err.statusCode = 500;
+    throw err;
+  }
+
+  const esEstadisticas = modo === 'estadisticas';
+  const fechaHoyColombia = obtenerFechaHoraColombia();
+
+  const systemInstruction = esEstadisticas
+    ? `Eres el analista de estadísticas con ${MODELO_GEMINI_FLASH} para revisión deportiva.
+Evalúa las estadísticas, tendencias y rendimiento reciente de los equipos, jugadores o jugadas indicadas por el usuario (o visibles en la captura) para hoy (${fechaHoyColombia}).
+Detalla de forma clara y directa:
+1. Tendencias clave (goles, puntos, córners, remates/tiros, rebotes, triples, sets o métricas según el deporte) y forma reciente.
+2. Factor local/visitante, ritmo del encuentro y puntos débiles defensivos.
+3. Qué respalda o contradice estadísticamente la selección.
+Si falta información o captura para confirmar algún dato, dilo sin inventar cifras.`
+    : `Eres el revisor previo con ${MODELO_GEMINI_FLASH} antes de mostrar las 3 jugadas recomendadas.
+Revisa la jugada, selección o captura enviada por el usuario para hoy (${fechaHoyColombia}) antes de confirmar las 3 recomendaciones finales.
+Responde con claridad:
+1. Evaluación: si la jugada luce buena, riesgosa o conviene evitarla.
+2. Riesgos principales (lesiones/bajas, rotación, fatiga/calendario o valor de cuota).
+3. Qué conviene verificar antes de confirmar las 3 jugadas finales.
+Si no hay jugada ni captura, pídela sin inventar partidos.`;
+
+  const promptTexto =
+    textoUsuario.trim() ||
+    (esEstadisticas
+      ? 'Revisa las estadísticas, tendencias y forma reciente de los equipos o jugadas indicadas para hoy.'
+      : 'Revisa esta jugada antes de las 3 jugadas recomendadas y dime si es buena, riesgosa o conviene evitarla.');
+
+  const contenidoUsuario = [{ type: 'text', text: promptTexto }];
+  if (imagenObj && imagenObj.data) {
+    contenidoUsuario.push({
+      type: 'image_url',
+      image_url: {
+        url: `data:${imagenObj.mimeType || 'image/jpeg'};base64,${imagenObj.data}`
+      }
+    });
+  }
+
+  const modelosOpenRouterGemini = [
+    `google/${MODELO_GEMINI_FLASH}`,
+    ...MODELOS_OPENROUTER.filter(m => m !== `google/${MODELO_GEMINI_FLASH}`)
+  ];
+
+  let ultimoError = null;
+
+  for (const apiKey of apiKeys) {
+    for (const modelo of modelosOpenRouterGemini) {
+      try {
+        const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${apiKey}`,
+            'HTTP-Referer': process.env.APP_URL || 'https://onrender.com',
+            'X-Title': 'Revisor Gemini AI'
+          },
+          body: JSON.stringify({
+            model: modelo,
+            messages: [
+              { role: 'system', content: systemInstruction },
+              { role: 'user', content: contenidoUsuario }
+            ],
+            temperature: 0.1,
+            max_tokens: 1800
+          })
+        });
+
+        const data = await response.json();
+        if (!response.ok) {
+          ultimoError = new Error(data?.error?.message || `Error OpenRouter HTTP ${response.status}`);
+          continue;
+        }
+
+        const msg = data?.choices?.[0]?.message;
+        let texto = '';
+        if (typeof msg?.content === 'string') {
+          texto = msg.content.trim();
+        } else if (Array.isArray(msg?.content)) {
+          texto = msg.content
+            .filter(p => p?.type === 'text' && typeof p?.text === 'string')
+            .map(p => p.text)
+            .join('\n')
+            .trim();
+        }
+
+        if (texto) return texto;
+      } catch (err) {
+        ultimoError = err;
+      }
+    }
+  }
+
+  // Segunda alternativa: API directa de Gemini (GEMINI_API_KEY) con gemini-3.5-flash
+  const respuestaRespaldoGemini = await consultarGeminiDirecto({
+    systemInstruction,
+    promptTexto,
+    imagenObj,
+    temperature: 0.1,
+    maxTokens: 1800
+  });
+
+  if (respuestaRespaldoGemini) {
+    return respuestaRespaldoGemini;
+  }
+
+  throw ultimoError || new Error('No se pudo completar la revisión con Gemini AI.');
 }
 
 // Motor principal: Todo pasa obligatoriamente por el Agente Bwin con pantallazo
@@ -356,7 +552,7 @@ async function procesarPronostico(req, res) {
           ok: true,
           cached: true,
           agenteBwin: true,
-          proveedor: 'openrouter',
+          proveedor: 'openrouter+gemini',
           horaColombia,
           respuesta: enCache,
           text: enCache,
@@ -379,7 +575,7 @@ async function procesarPronostico(req, res) {
       ok: true,
       cached: false,
       agenteBwin: true,
-      proveedor: 'openrouter',
+      proveedor: 'openrouter+gemini',
       horaColombia,
       respuesta: respuestaAgente,
       text: respuestaAgente,
@@ -387,24 +583,64 @@ async function procesarPronostico(req, res) {
       replies: [{ message: respuestaAgente }]
     });
   } catch (err) {
-    console.error('Error en pronóstico OpenRouter:', err);
+    console.error('Error en pronóstico OpenRouter/Gemini:', err);
     const status = err?.statusCode || (String(err?.message || '').includes('429') ? 429 : 500);
     return res.status(status).json({
       ok: false,
       error: status === 429
-        ? 'Límite de cuota alcanzado en OpenRouter (429). Intenta nuevamente en unos segundos.'
-        : 'Error interno al procesar el pronóstico en OpenRouter.',
+        ? 'Límite de cuota alcanzado (429). Intenta nuevamente en unos segundos.'
+        : 'Error interno al procesar el pronóstico.',
       detalle: err?.message || String(err)
     });
   }
 }
 
+// Endpoint para los botones de Gemini AI (debe ir antes de app.post(/.*/))
+app.post('/api/gemini-revisar', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const modoRaw = extraerTexto(body.modo || body.mode || req.query?.modo).toLowerCase();
+    const modo = modoRaw === 'estadisticas' ? 'estadisticas' : 'jugada';
+
+    const consulta = extraerTexto(
+      body.consulta || body.mensaje || body.message || body.prompt || body.text || body.jugada
+    );
+    const imagenObj = extraerImagenBase64(body);
+
+    const revision = await ejecutarRevisionGeminiAI({
+      modo,
+      textoUsuario: consulta,
+      imagenObj
+    });
+
+    return res.status(200).json({
+      ok: true,
+      modo,
+      modelo: MODELO_GEMINI_FLASH,
+      proveedor: 'openrouter+gemini',
+      horaColombia: obtenerFechaHoraColombia(),
+      respuesta: revision,
+      text: revision,
+      replies: [{ message: revision }]
+    });
+  } catch (err) {
+    console.error('Error en /api/gemini-revisar:', err);
+    const status = err?.statusCode || (String(err?.message || '').includes('429') ? 429 : 500);
+    return res.status(status).json({
+      ok: false,
+      error: 'Error al ejecutar la revisión con Gemini AI.',
+      detalle: err?.message || String(err)
+    });
+  }
+});
+
 // Verificación de salud y limpieza manual de caché
 app.get('/health', (req, res) => {
   return res.status(200).json({
     ok: true,
-    estado: 'Servidor OpenRouter APK multideporte activo (Agente Bwin Pantallazo 85%-95%)',
-    proveedor: 'openrouter',
+    estado: 'Servidor OpenRouter + Gemini APK multideporte activo (Agente Bwin Pantallazo 85%-95%)',
+    proveedor: 'openrouter+gemini',
+    modeloGemini: MODELO_GEMINI_FLASH,
     modelosRespaldo: MODELOS_OPENROUTER,
     horaColombia: obtenerFechaHoraColombia(),
     cacheItems: cachePronosticos.size
@@ -441,7 +677,7 @@ app.get('/', (req, res) => {
   if (fs.existsSync(indexInRoot)) {
     return res.sendFile(indexInRoot);
   }
-  return res.status(200).send('Servidor OpenRouter APK multideporte activo (Agente Bwin Pantallazo 85%-95%).');
+  return res.status(200).send('Servidor OpenRouter + Gemini APK multideporte activo (Agente Bwin Pantallazo 85%-95%).');
 });
 
 // ATRÁPALO-TODO UNIVERSAL: Cualquier POST desde la APK o AutoResponder va directo al pronóstico
@@ -452,7 +688,7 @@ app.get(/^\/api\/.*/, (req, res) => {
   if (extraerTexto(req.query)) {
     return procesarPronostico(req, res);
   }
-  return res.status(200).json({ ok: true, mensaje: 'Endpoint OpenRouter APK listo para recibir POST con pantallazo de Bwin.' });
+  return res.status(200).json({ ok: true, mensaje: 'Endpoint OpenRouter + Gemini APK listo para recibir POST con pantallazo de Bwin.' });
 });
 
 // Fallback final para navegación web / APK
@@ -465,9 +701,9 @@ app.use((req, res) => {
   if (fs.existsSync(indexInRoot)) {
     return res.sendFile(indexInRoot);
   }
-  return res.status(200).send('Servidor OpenRouter APK multideporte activo (Agente Bwin Pantallazo 85%-95%).');
+  return res.status(200).send('Servidor OpenRouter + Gemini APK multideporte activo (Agente Bwin Pantallazo 85%-95%).');
 });
 
 app.listen(PORT, () => {
-  console.log(`Servidor OpenRouter APK multideporte activo en puerto ${PORT} | ${obtenerFechaHoraColombia()}`);
+  console.log(`Servidor OpenRouter + Gemini APK multideporte activo en puerto ${PORT} | ${obtenerFechaHoraColombia()}`);
 });
