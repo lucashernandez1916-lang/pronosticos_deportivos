@@ -30,7 +30,7 @@ function obtenerDeCache(clave) {
 }
 
 function guardarEnCache(clave, valor) {
-  if (!valor || valor.includes('[object Object]')) return;
+  if (!valor || typeof valor !== 'string' || valor.includes('[object Object]')) return;
   cachePronosticos.set(clave, {
     valor,
     expira: Date.now() + CACHE_TTL_MS
@@ -140,29 +140,37 @@ function extraerImagenBase64(valor, profundidad = 0) {
   return null;
 }
 
-// Rotación de llaves GEMINI_API_KEY configuradas en Render
-function obtenerGeminiKeys() {
+// Rotación de llaves OPENROUTER_API_KEY configuradas en Render
+function obtenerOpenRouterKeys() {
   const keys = [
-    process.env.GEMINI_API_KEY,
-    process.env.GEMINI_API_KEY_1,
-    process.env.GEMINI_API_KEY_2,
-    process.env.GEMINI_API_KEY_3
+    process.env.OPENROUTER_API_KEY,
+    process.env.OPENROUTER_API_KEY_1,
+    process.env.OPENROUTER_API_KEY_2,
+    process.env.OPENROUTER_API_KEY_3
   ].filter(Boolean);
   return [...new Set(keys)];
 }
 
+// Modelos multimodales en OpenRouter con respaldo en cascada
+const MODELOS_OPENROUTER = [
+  process.env.OPENROUTER_MODEL,
+  'google/gemini-2.5-flash',
+  'openai/gpt-4o-mini',
+  'qwen/qwen2.5-vl-72b-instruct:free'
+].filter(Boolean);
+
 // =========================================================================
-// AGENTE AUTÓNOMO DEPORTIVO BWIN (100% FIEL AL PANTALLAZO + GOOGLE SEARCH)
+// AGENTE AUTÓNOMO DEPORTIVO BWIN (100% FIEL AL PANTALLAZO + BÚSQUEDA WEB)
 // =========================================================================
 async function ejecutarAgenteDeportivoBwin({ textoUsuario = '', imagenObj = null }) {
   // CANDADO 1: Si no hay foto/pantallazo de Bwin, NO analiza ni inventa nada
   if (!imagenObj || !imagenObj.data) {
-    return '📸 Por favor envíame primero el **pantallazo o foto de la parrilla de Bwin** (con los partidos o mercados que quieres revisar) para que el comité profesional audite únicamente esos encuentros en Google Search con el filtro del **85% al 95%**.';
+    return '📸 Por favor envíame primero el **pantallazo o foto de la parrilla de Bwin** (con los partidos o mercados que quieres revisar) para que el comité profesional audite únicamente esos encuentros con búsqueda en vivo y el filtro del **85% al 95%**.';
   }
 
-  const apiKeys = obtenerGeminiKeys();
+  const apiKeys = obtenerOpenRouterKeys();
   if (apiKeys.length === 0) {
-    const err = new Error('Falta configurar GEMINI_API_KEY en las variables de entorno de Render.');
+    const err = new Error('Falta configurar OPENROUTER_API_KEY en las variables de entorno de Render.');
     err.statusCode = 500;
     throw err;
   }
@@ -202,101 +210,107 @@ REGLA SUPREMA DE FIDELIDAD A LA IMAGEN (CERO DESVÍOS):
 - **PROHIBIDO HABLAR DE OTROS PARTIDOS:** Nunca menciones ni recomiendes jugadores, equipos o ligas que NO aparezcan literalmente en la captura enviada (prohibido meter partidos o jugadores externos).
 - **Fecha única:** Exclusivamente HOY ${fechaHoyColombia}. Descarta partidos de mañana, pasado mañana o ya iniciados.
 - **Ventana horaria estricta:** Partidos que inicien hoy entre ${ventanaMin} y ${ventanaMax} (de 3 a 6 horas antes del pitazo inicial).
-- **Portales multideportes obligatorios en Google Search:** Consulta directamente en Sofascore (site:sofascore.com), Flashscore (site:flashscore.com / site:flashscore.co), AiScore (site:aiscore.com), Forebet (site:forebet.com), PredictZ (site:predictz.com) y WhoScored (site:whoscored.com).
+- **Portales multideportes obligatorios en búsqueda web:** Prioriza datos de Sofascore (sofascore.com), Flashscore (flashscore.com / flashscore.co), AiScore (aiscore.com), Forebet (forebet.com), PredictZ (predictz.com) y WhoScored (whoscored.com).
 - **Alerta NBA (solo si la foto es de NBA):** Inicia con: "⚠️ Consultar nuevamente 1 hora antes del partido para confirmar el reporte oficial de lesiones."
-- **Entrega Top 3 (85% - 95%):** Entrega máximo las **3 mejores jugadas** de esa imagen aprobadas por los 4 perfiles, explicando el criterio físico, táctico, estadístico (últimos 10 juegos), el portal consultado y el mercado exacto de Bwin visto en la captura. Si ninguna alcanza el 85%-95% real tras revisar Google Search, dilo directamente y recomienda NO apostar esa captura para proteger el capital.
+- **Entrega Top 3 (85% - 95%):** Entrega máximo las **3 mejores jugadas** de esa imagen aprobadas por los 4 perfiles, explicando el criterio físico, táctico, estadístico (últimos 10 juegos), las fuentes consultadas y el mercado exacto de Bwin visto en la captura. Si ninguna alcanza el 85%-95% real tras revisar datos actuales, dilo directamente y recomienda NO apostar esa captura para proteger el capital.
 `;
 
-  const userParts = [
+  const promptUsuario =
+    textoUsuario.trim() ||
+    `Lee únicamente los partidos, equipos, jugadores y cuotas visibles en este pantallazo de Bwin, audita los últimos 10 juegos de esos equipos/jugadores en Sofascore, Flashscore, AiScore, Forebet, PredictZ y WhoScored mediante búsqueda web para hoy ${fechaHoyColombia} (ventana ${ventanaMin} a ${ventanaMax}), y dime únicamente cuáles opciones de esta imagen alcanzan entre 85% y 95% de acertabilidad.`;
+
+  const dataUrlImagen = `data:${imagenObj.mimeType || 'image/jpeg'};base64,${imagenObj.data}`;
+
+  const mensajes = [
     {
-      text:
-        textoUsuario.trim() ||
-        `Lee únicamente los partidos, equipos, jugadores y cuotas visibles en este pantallazo de Bwin, audita los últimos 10 juegos de esos equipos/jugadores en Sofascore, Flashscore, AiScore, Forebet, PredictZ y WhoScored vía Google Search para hoy ${fechaHoyColombia} (ventana ${ventanaMin} a ${ventanaMax}), y dime únicamente cuáles opciones de esta imagen alcanzan entre 85% y 95% de acertabilidad.`
+      role: 'system',
+      content: systemInstruction
     },
     {
-      inline_data: {
-        mime_type: imagenObj.mimeType || 'image/jpeg',
-        data: imagenObj.data
-      }
+      role: 'user',
+      content: [
+        {
+          type: 'text',
+          text: promptUsuario
+        },
+        {
+          type: 'image_url',
+          image_url: {
+            url: dataUrlImagen
+          }
+        }
+      ]
     }
-  ];
-
-  const modelosGemini = [
-    'gemini-3.5-flash',
-    'gemini-3-flash-preview',
   ];
 
   let ultimoError = null;
 
   for (const apiKey of apiKeys) {
-    for (const modelo of modelosGemini) {
+    for (const modelo of MODELOS_OPENROUTER) {
       try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent?key=${encodeURIComponent(apiKey)}`;
-
         const payload = {
-          system_instruction: {
-            parts: [{ text: systemInstruction }]
-          },
-          contents: [
+          model: modelo,
+          messages: mensajes,
+          temperature: 0.0,
+          max_tokens: 2500,
+          plugins: [
             {
-              role: 'user',
-              parts: userParts
+              id: 'web',
+              max_results: 5
             }
-          ],
-          tools: [
-            {
-              google_search: {}
-            }
-          ],
-          generationConfig: {
-            temperature: 0.0,
-            maxOutputTokens: 2500,
-            thinkingConfig: {
-              thinkingBudget: 4096
-            }
-          }
+          ]
         };
 
-        const response = await fetch(url, {
+        const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${apiKey}`,
+            'HTTP-Referer': process.env.APP_URL || 'https://onrender.com',
+            'X-Title': 'Agente Deportivo Bwin'
+          },
           body: JSON.stringify(payload)
         });
 
         const data = await response.json();
 
         if (!response.ok) {
-          const msg = data?.error?.message || `Error Gemini HTTP ${response.status}`;
-          console.warn(`Agente Bwin (${modelo}) no disponible: ${msg}`);
+          const msg = data?.error?.message || `Error OpenRouter HTTP ${response.status}`;
+          console.warn(`Agente Bwin OpenRouter (${modelo}) no disponible: ${msg}`);
           ultimoError = new Error(msg);
           continue;
         }
 
-        const candidate = data?.candidates?.[0];
-        const partesTexto = candidate?.content?.parts?.filter(p => p.text && !p.thought) || [];
-        const textoRespuesta = partesTexto.map(p => p.text).join('\n').trim();
+        const mensajeAsistente = data?.choices?.[0]?.message;
+        let textoRespuesta = '';
 
-        const grounding = candidate?.groundingMetadata;
-        const queries = grounding?.webSearchQueries || [];
-        const chunks = grounding?.groundingChunks || [];
-
-        console.log(`Agente Bwin (${modelo}) | Consultas Google Search:`, queries);
-
-        if (queries.length === 0 && chunks.length === 0) {
-          return '⛔ BLOQUEO DE SEGURIDAD: El agente no pudo verificar datos en vivo en Google Search sobre los partidos de la imagen. Intenta enviar el pantallazo de Bwin nuevamente.';
+        if (typeof mensajeAsistente?.content === 'string') {
+          textoRespuesta = mensajeAsistente.content.trim();
+        } else if (Array.isArray(mensajeAsistente?.content)) {
+          textoRespuesta = mensajeAsistente.content
+            .filter(parte => parte?.type === 'text' && typeof parte?.text === 'string')
+            .map(parte => parte.text)
+            .join('\n')
+            .trim();
         }
+
+        const annotations = Array.isArray(mensajeAsistente?.annotations)
+          ? mensajeAsistente.annotations
+          : [];
+
+        console.log(`Agente Bwin OpenRouter (${modelo}) | Anotaciones/fuentes web:`, annotations.length);
 
         if (textoRespuesta) {
           return textoRespuesta;
         }
       } catch (err) {
-        console.warn(`Error de red Agente Bwin (${modelo}):`, err.message);
+        console.warn(`Error de red Agente Bwin OpenRouter (${modelo}):`, err.message);
         ultimoError = err;
       }
     }
   }
 
-  throw ultimoError || new Error('No se pudo procesar el pantallazo en el Agente Deportivo.');
+  throw ultimoError || new Error('No se pudo procesar el pantallazo en el Agente Deportivo vía OpenRouter.');
 }
 
 // Motor principal: Todo pasa obligatoriamente por el Agente Bwin con pantallazo
@@ -320,7 +334,7 @@ async function procesarPronostico(req, res) {
     const imagenObj = extraerImagenBase64(body);
     const horaColombia = obtenerFechaHoraColombia();
 
-    console.log('Petición recibida en Gemini APK:', JSON.stringify({
+    console.log('Petición recibida en OpenRouter APK:', JSON.stringify({
       deporte,
       partido,
       consulta: consulta.slice(0, 200),
@@ -342,6 +356,7 @@ async function procesarPronostico(req, res) {
           ok: true,
           cached: true,
           agenteBwin: true,
+          proveedor: 'openrouter',
           horaColombia,
           respuesta: enCache,
           text: enCache,
@@ -364,6 +379,7 @@ async function procesarPronostico(req, res) {
       ok: true,
       cached: false,
       agenteBwin: true,
+      proveedor: 'openrouter',
       horaColombia,
       respuesta: respuestaAgente,
       text: respuestaAgente,
@@ -371,13 +387,13 @@ async function procesarPronostico(req, res) {
       replies: [{ message: respuestaAgente }]
     });
   } catch (err) {
-    console.error('Error en pronóstico Gemini:', err);
+    console.error('Error en pronóstico OpenRouter:', err);
     const status = err?.statusCode || (String(err?.message || '').includes('429') ? 429 : 500);
     return res.status(status).json({
       ok: false,
       error: status === 429
-        ? 'Límite de cuota alcanzado en Gemini API (429). Intenta nuevamente en unos segundos.'
-        : 'Error interno al procesar el pronóstico en Gemini.',
+        ? 'Límite de cuota alcanzado en OpenRouter (429). Intenta nuevamente en unos segundos.'
+        : 'Error interno al procesar el pronóstico en OpenRouter.',
       detalle: err?.message || String(err)
     });
   }
@@ -387,8 +403,9 @@ async function procesarPronostico(req, res) {
 app.get('/health', (req, res) => {
   return res.status(200).json({
     ok: true,
-    estado: 'Servidor Gemini APK multideporte activo (Agente Bwin Pantallazo 85%-95%)',
-    modeloPrincipal: 'gemini-3.5-flash',
+    estado: 'Servidor OpenRouter APK multideporte activo (Agente Bwin Pantallazo 85%-95%)',
+    proveedor: 'openrouter',
+    modelosRespaldo: MODELOS_OPENROUTER,
     horaColombia: obtenerFechaHoraColombia(),
     cacheItems: cachePronosticos.size
   });
@@ -424,7 +441,7 @@ app.get('/', (req, res) => {
   if (fs.existsSync(indexInRoot)) {
     return res.sendFile(indexInRoot);
   }
-  return res.status(200).send('Servidor Gemini APK multideporte activo (Agente Bwin Pantallazo 85%-95%).');
+  return res.status(200).send('Servidor OpenRouter APK multideporte activo (Agente Bwin Pantallazo 85%-95%).');
 });
 
 // ATRÁPALO-TODO UNIVERSAL: Cualquier POST desde la APK o AutoResponder va directo al pronóstico
@@ -435,7 +452,7 @@ app.get(/^\/api\/.*/, (req, res) => {
   if (extraerTexto(req.query)) {
     return procesarPronostico(req, res);
   }
-  return res.status(200).json({ ok: true, mensaje: 'Endpoint Gemini APK listo para recibir POST con pantallazo de Bwin.' });
+  return res.status(200).json({ ok: true, mensaje: 'Endpoint OpenRouter APK listo para recibir POST con pantallazo de Bwin.' });
 });
 
 // Fallback final para navegación web / APK
@@ -448,10 +465,9 @@ app.use((req, res) => {
   if (fs.existsSync(indexInRoot)) {
     return res.sendFile(indexInRoot);
   }
-  return res.status(200).send('Servidor Gemini APK multideporte activo (Agente Bwin Pantallazo 85%-95%).');
+  return res.status(200).send('Servidor OpenRouter APK multideporte activo (Agente Bwin Pantallazo 85%-95%).');
 });
 
 app.listen(PORT, () => {
-  console.log(`Servidor Gemini APK multideporte activo en puerto ${PORT} | ${obtenerFechaHoraColombia()}`);
+  console.log(`Servidor OpenRouter APK multideporte activo en puerto ${PORT} | ${obtenerFechaHoraColombia()}`);
 });
-
