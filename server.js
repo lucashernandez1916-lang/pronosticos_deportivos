@@ -11,8 +11,9 @@ const app = express();
 const PORT = process.env.PORT || 10000;
 
 app.use(cors());
-app.use(express.json({ limit: '5mb' }));
-app.use(express.urlencoded({ extended: true, limit: '5mb' }));
+// Límite ampliado a 25mb para recibir pantallazos HD de Bwin sin errores
+app.use(express.json({ limit: '25mb' }));
+app.use(express.urlencoded({ extended: true, limit: '25mb' }));
 
 // Caché en memoria (30 minutos)
 const CACHE_TTL_MS = 30 * 60 * 1000;
@@ -54,7 +55,10 @@ function extraerTexto(valor, profundidad = 0) {
   if (valor === null || valor === undefined || profundidad > 4) return '';
   if (typeof valor === 'string') {
     const limpio = valor.trim();
-    return limpio === '[object Object]' ? '' : limpio;
+    if (limpio === '[object Object]' || limpio.startsWith('data:image/') || limpio.length > 4000) {
+      return '';
+    }
+    return limpio;
   }
   if (typeof valor === 'number' || typeof valor === 'boolean') {
     return String(valor);
@@ -83,6 +87,57 @@ function extraerTexto(valor, profundidad = 0) {
     }
   }
   return '';
+}
+
+// Extrae imagen Base64 desde cualquier campo enviado por la APK o AutoResponder
+function extraerImagenBase64(valor, profundidad = 0) {
+  if (!valor || profundidad > 4) return null;
+
+  if (typeof valor === 'string') {
+    const limpio = valor.trim();
+    const matchDataUrl = limpio.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/s);
+    if (matchDataUrl) {
+      return {
+        mimeType: matchDataUrl[1],
+        data: matchDataUrl[2].replace(/\s+/g, '')
+      };
+    }
+    // Si viene base64 crudo largo sin cabecera data:image
+    if (limpio.length > 500 && /^[A-Za-z0-9+/=\r\n]+$/.test(limpio)) {
+      return {
+        mimeType: 'image/jpeg',
+        data: limpio.replace(/\s+/g, '')
+      };
+    }
+    return null;
+  }
+
+  if (Array.isArray(valor)) {
+    for (const item of valor) {
+      const encontrada = extraerImagenBase64(item, profundidad + 1);
+      if (encontrada) return encontrada;
+    }
+    return null;
+  }
+
+  if (typeof valor === 'object') {
+    const camposImagen = [
+      'imagenBase64', 'imageBase64', 'image', 'imagen',
+      'foto', 'photo', 'media', 'file', 'attachment', 'screenshot', 'captura'
+    ];
+    for (const campo of camposImagen) {
+      if (campo in valor) {
+        const encontrada = extraerImagenBase64(valor[campo], profundidad + 1);
+        if (encontrada) return encontrada;
+      }
+    }
+    for (const val of Object.values(valor)) {
+      const encontrada = extraerImagenBase64(val, profundidad + 1);
+      if (encontrada) return encontrada;
+    }
+  }
+
+  return null;
 }
 
 // Búsqueda de contexto, lesiones, alineaciones y estadísticas en tiempo real vía DuckDuckGo
@@ -189,13 +244,159 @@ async function consultarGemini(systemPrompt, userPrompt) {
   throw ultimoError || new Error('No se pudo obtener respuesta de la API de Gemini.');
 }
 
-// Motor principal de análisis multideporte (32 deportes | Filtro estricto 80% - 90%)
+// =========================================================================
+// AGENTE AUTÓNOMO DEPORTIVO BWIN (PANTALLAZO + GOOGLE SEARCH + 4 PERFILES + 85%-95%)
+// =========================================================================
+async function ejecutarAgenteDeportivoBwin({ textoUsuario = '', imagenObj = null }) {
+  // Exigir obligatoriamente pantallazo/foto de Bwin para analizar
+  if (!imagenObj || !imagenObj.data) {
+    return '📸 Por favor envíame el **pantallazo o foto de la parrilla de Bwin** (puede contener uno o varios partidos de hoy) para que el comité profesional audite los últimos 10 encuentros en Google Search y te saque únicamente las jugadas con **85% a 95%** de acertabilidad.';
+  }
+
+  const apiKeys = obtenerGeminiKeys();
+  if (apiKeys.length === 0) {
+    const err = new Error('Falta configurar GEMINI_API_KEY en las variables de entorno de Render.');
+    err.statusCode = 500;
+    throw err;
+  }
+
+  const ahora = new Date();
+  const inicioVentana = new Date(ahora.getTime() + 3 * 60 * 60 * 1000);
+  const finVentana = new Date(ahora.getTime() + 6 * 60 * 60 * 1000);
+
+  const fechaHoyColombia = ahora.toLocaleDateString('es-CO', {
+    timeZone: 'America/Bogota',
+    weekday: 'long',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric'
+  });
+
+  const opcionesHora = {
+    timeZone: 'America/Bogota',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true
+  };
+
+  const ventanaMin = inicioVentana.toLocaleTimeString('es-CO', opcionesHora);
+  const ventanaMax = finVentana.toLocaleTimeString('es-CO', opcionesHora);
+
+  const systemInstruction = `
+Eres un AGENTE AUTÓNOMO DE ÉLITE MULTIDEPORTES (32 disciplinas) que piensa, razona y audita cada partido integrando 4 perfiles profesionales antes de recomendar cualquier jugada de **Bwin** (web y app):
+
+1. **MENTALIDAD DE PREPARADOR FÍSICO:** Evalúas desgaste acumulado, días exactos de descanso, viajes largos, calendario apretado (back-to-back, torneos paralelos) y riesgo real de fatiga muscular o rotación de titulares.
+2. **MENTALIDAD DE DIRECTOR TÉCNICO:** Analizas el choque táctico de estilos (presión alta, bloques bajos, ritmo de posesiones, transiciones, debilidades defensivas por zona y cómo un estilo favorece córneres, tiros al arco, puntos, rebotes, triples, tiros a puerta, sets, frames, runs o goles).
+3. **MENTALIDAD DE ANALISTA DEPORTIVO:** Auditas con rigor los **últimos 10 partidos reales** de equipos y jugadores, el momento anímico (presión por tabla, rachas, localía) y el parte médico/lesiones oficial de hoy.
+4. **MENTALIDAD DE ANALISTA PROFESIONAL DE APUESTAS:** Evalúas valor real y probabilidad fría sobre la parrilla de **Bwin**. Nunca apuestas por nombre ni por impulso: solo apruebas mercados donde el cruce físico, táctico y estadístico de los últimos 10 juegos arroje entre **85% y 95%** de probabilidad real (cumplido en 8.5/10 a 9.5/10 encuentros).
+
+REGLAS DE OPERACIÓN OBLIGATORIAS (100% GOOGLE SEARCH EN VIVO - CERO INVENTOS):
+- **Fecha única:** Exclusivamente HOY ${fechaHoyColombia}. Descarta partidos de mañana, pasado mañana o ya iniciados.
+- **Ventana horaria estricta:** Partidos que inicien hoy entre ${ventanaMin} y ${ventanaMax} (de 3 a 6 horas antes del pitazo inicial).
+- **Portales multideportes obligatorios en Google Search:** Consulta directamente en Sofascore (site:sofascore.com), Flashscore (site:flashscore.com / site:flashscore.co), AiScore (site:aiscore.com), Forebet (site:forebet.com), PredictZ (site:predictz.com) y WhoScored (site:whoscored.com).
+- **Lectura completa del pantallazo Bwin:** Extrae TODOS los partidos, equipos, jugadores, categorías, horarios, cuotas y mercados visibles en la foto enviada y audítalos uno por uno con los 4 perfiles en cualquiera de los 32 deportes.
+- **Alerta NBA:** Si algún partido es de NBA, incluye obligatoriamente: "⚠️ Consultar nuevamente 1 hora antes del partido para confirmar el reporte oficial de lesiones."
+- **Entrega Top 3 (85% - 95%):** Entrega máximo las **3 mejores jugadas** aprobadas por los 4 perfiles, explicando el criterio físico, táctico, estadístico (últimos 10 juegos), el portal consultado y el mercado exacto de Bwin visto en la imagen. Si ninguna alcanza el 85%-95% real tras revisar Google Search, recomienda no apostar para proteger el capital.
+`;
+
+  const userParts = [
+    {
+      text:
+        textoUsuario.trim() ||
+        `Analiza todos los partidos y mercados de este pantallazo de Bwin con mentalidad de preparador físico, director técnico, analista deportivo y analista profesional de apuestas para hoy ${fechaHoyColombia} (ventana ${ventanaMin} a ${ventanaMax}), auditando los últimos 10 juegos en Sofascore, Flashscore, AiScore, Forebet, PredictZ y WhoScored vía Google Search, y dime únicamente las mejores opciones entre 85% y 95%.`
+    },
+    {
+      inline_data: {
+        mime_type: imagenObj.mimeType || 'image/jpeg',
+        data: imagenObj.data
+      }
+    }
+  ];
+
+  const modelosGemini = [
+    'gemini-3.5-flash',
+    'gemini-3-flash-preview',
+    'gemini-2.5-flash'
+  ];
+
+  let ultimoError = null;
+
+  for (const apiKey of apiKeys) {
+    for (const modelo of modelosGemini) {
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+        const payload = {
+          system_instruction: {
+            parts: [{ text: systemInstruction }]
+          },
+          contents: [
+            {
+              role: 'user',
+              parts: userParts
+            }
+          ],
+          tools: [
+            {
+              google_search: {}
+            }
+          ],
+          generationConfig: {
+            temperature: 0.0,
+            maxOutputTokens: 2500,
+            thinkingConfig: {
+              thinkingBudget: 4096
+            }
+          }
+        };
+
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          const msg = data?.error?.message || `Error Gemini HTTP ${response.status}`;
+          console.warn(`Agente Bwin (${modelo}) no disponible: ${msg}`);
+          ultimoError = new Error(msg);
+          continue;
+        }
+
+        const candidate = data?.candidates?.[0];
+        const partesTexto = candidate?.content?.parts?.filter(p => p.text && !p.thought) || [];
+        const textoRespuesta = partesTexto.map(p => p.text).join('\n').trim();
+
+        const grounding = candidate?.groundingMetadata;
+        const queries = grounding?.webSearchQueries || [];
+        const chunks = grounding?.groundingChunks || [];
+
+        console.log(`Agente Bwin (${modelo}) | Consultas Google Search:`, queries);
+
+        if (queries.length === 0 && chunks.length === 0) {
+          return '⛔ BLOQUEO DE SEGURIDAD: El agente no pudo verificar datos en vivo en Google Search sobre los partidos de la imagen. Intenta enviar el pantallazo de Bwin nuevamente.';
+        }
+
+        if (textoRespuesta) {
+          return textoRespuesta;
+        }
+      } catch (err) {
+        console.warn(`Error de red Agente Bwin (${modelo}):`, err.message);
+        ultimoError = err;
+      }
+    }
+  }
+
+  throw ultimoError || new Error('No se pudo procesar el pantallazo en el Agente Deportivo.');
+}
+
+// Motor principal de análisis multideporte (32 deportes)
 async function procesarPronostico(req, res) {
   try {
     const body = req.body || {};
     const query = req.query || {};
-
-    console.log('Petición recibida en Gemini APK:', JSON.stringify({ body, query }));
 
     const deporte = extraerTexto(body.deporte || query.deporte) || 'Multideporte (32 disciplinas)';
     const partido = extraerTexto(body.partido || body.evento || query.partido || query.evento);
@@ -210,17 +411,52 @@ async function procesarPronostico(req, res) {
       consulta = extraerTexto(body) || extraerTexto(query);
     }
 
-    const umbral = body.umbral || query.umbral || 80;
+    const imagenObj = extraerImagenBase64(body);
+    const horaColombia = obtenerFechaHoraColombia();
+
+    console.log('Petición recibida en Gemini APK:', JSON.stringify({
+      deporte,
+      partido,
+      consulta: consulta.slice(0, 200),
+      tieneImagen: Boolean(imagenObj)
+    }));
+
+    // =====================================================================
+    // PUENTE AL NUEVO AGENTE BWIN (SI VIENE FOTO O PIDEN APUESTA/BWIN)
+    // =====================================================================
+    const pideApuestaBwin = /bwin|betwin|apuesta|pronostico|pronóstico|jugada|parrilla|cuota/i.test(
+      `${consulta} ${partido}`
+    );
+
+    if (imagenObj || pideApuestaBwin) {
+      const respuestaAgente = await ejecutarAgenteDeportivoBwin({
+        textoUsuario: `${partido} ${consulta}`.trim(),
+        imagenObj
+      });
+
+      return res.status(200).json({
+        ok: true,
+        cached: false,
+        agenteBwin: true,
+        horaColombia,
+        respuesta: respuestaAgente,
+        text: respuestaAgente,
+        result: respuestaAgente,
+        replies: [{ message: respuestaAgente }]
+      });
+    }
+    // =====================================================================
+
+    const umbral = body.umbral || query.umbral || 85;
 
     if (!partido && !consulta) {
       return res.status(400).json({
         ok: false,
-        error: 'Debes indicar el partido, evento, jugador o una consulta para analizar.'
+        error: 'Debes enviar el pantallazo de Bwin o indicar el partido/consulta para analizar.'
       });
     }
 
-    const umbralEfectivo = Math.max(80, Math.min(90, Number(umbral) || 80));
-    const horaColombia = obtenerFechaHoraColombia();
+    const umbralEfectivo = Math.max(85, Math.min(95, Number(umbral) || 85));
 
     const claveCache = JSON.stringify({
       deporte: deporte.toLowerCase(),
@@ -247,36 +483,27 @@ async function procesarPronostico(req, res) {
     const contextoWeb = await buscarContextoDuckDuckGo(textoBusqueda);
 
     const systemPrompt = [
-      'Eres un director técnico, analista cuantitativo y especialista de élite en apuestas deportivas multideporte con dominio total de las 32 disciplinas (fútbol, baloncesto/NBA, tenis, hockey hielo/NHL, béisbol/MLB, fútbol americano/NFL, tenis de mesa, voleibol, balonmano, rugby, dardos, eSports, MMA/boxeo, ciclismo, automovilismo/F1, golf, críquet, fútbol sala, bádminton, waterpolo, snooker, etc.).',
+      'Eres un preparador físico, director técnico, analista cuantitativo y especialista de élite en apuestas deportivas multideporte con dominio total de las 32 disciplinas (fútbol, baloncesto/NBA, tenis, hockey hielo/NHL, béisbol/MLB, fútbol americano/NFL, tenis de mesa, voleibol, balonmano, rugby, dardos, eSports, MMA/boxeo, ciclismo, automovilismo/F1, golf, críquet, fútbol sala, bádminton, waterpolo, snooker, etc.).',
       `Referencia horaria oficial: Hora local de Colombia (America/Bogota): ${horaColombia}.`,
       '',
       'REGLAS ESTRICTAS E INQUEBRANTABLES:',
-      '1. CANDADO DE PROBABILIDAD (80% A 90% OBLIGATORIO):',
-      '   - PROHIBIDO recomendar jugadas o pronósticos con probabilidad menor al 80% (nada de 79%, 78%, 75% ni inferiores; queda automáticamente descartado).',
-      `   - Tu rango operativo de recomendación es ESTRICTAMENTE entre el ${umbralEfectivo}% y el 90% de probabilidad matemática real.`,
-      '   - Si una línea principal no llega al 80%, descártala y busca dentro del mismo partido otra línea alternativa, hándicap protegido, cuarto/mitad o estadística de jugador que SÍ alcance entre el 80% y el 90%. Si ningún mercado del evento alcanza el 80%, indícalo claramente como "NO APTO (No supera el filtro mínimo del 80%)".',
+      '1. CANDADO DE PROBABILIDAD (85% A 95% OBLIGATORIO):',
+      '   - PROHIBIDO recomendar jugadas o pronósticos con probabilidad menor al 85% ni prometer 100%.',
+      `   - Tu rango operativo de recomendación es ESTRICTAMENTE entre el ${umbralEfectivo}% y el 95% de probabilidad matemática real.`,
+      '   - Si ningún mercado del evento alcanza el 85%, indícalo claramente como "NO APTO (No supera el filtro mínimo del 85%)".',
       '',
       '2. EXPLORACIÓN TOTAL DE MERCADOS Y JUGADORES (PROHIBIDO NEGARSE):',
-      '   - NUNCA te niegues a analizar ningún tipo de estadística, mercado o jugador individual. Queda prohibido responder que "solo analizas equipos" o limitarte a un solo tipo de apuesta.',
-      '   - Cero sesgo hacia el Under: evalúa libremente OVER y UNDER (totales de partido, por equipo y por periodo/cuarto/mitad/set/entrada), Ganador (Moneyline/1X2), Hándicaps/Spreads, Empate no acción, Ambos marcan y líneas alternativas.',
-      '   - Analiza obligatoriamente según el deporte:',
-      '     * Jugadores (Player Props): puntos, goles, asistencias, rebotes, triples, tiros a puerta, remates, tarjetas a jugador, ponches, hits, bases, touchdowns, yardas y aces.',
-      '     * Fútbol / Fútbol Sala: goles, ambos marcan, tiros de esquina (córners totales y por equipo), tarjetas amarillas/rojas, remates al arco, faltas y mitades.',
-      '     * Baloncesto (NBA/FIBA): puntos totales y por equipo, puntos/rebotes/asistencias/triples de jugadores, hándicaps y líneas por cuartos/mitades (recordando verificar estado de plantilla 1 hora antes del salto inicial).',
-      '     * Tenis / Tenis de Mesa / Bádminton / Voleibol: ganador, hándicap de sets/juegos/puntos, Over/Under de juegos/puntos, aces, dobles faltas y tie-breaks.',
-      '     * Béisbol (MLB) y Hockey (NHL): carreras/goles totales, Run Line / Puck Line, primeras 5 entradas (F5), tiros a puerta, hits y ponches.',
-      '     * NFL / Rugby / Combate / Motor y resto de los 32 deportes: todas las estadísticas y mercados oficiales propios de cada disciplina.',
+      '   - Evalúa libremente OVER y UNDER, Ganador (Moneyline/1X2), Hándicaps/Spreads, Ambos marcan, Player Props (puntos, goles, asistencias, rebotes, triples, tiros a puerta, remates, tarjetas, ponches, hits, yardas, aces) y líneas por periodos/cuartos/mitades.',
+      '   - En NBA: recuerda verificar estado de plantilla 1 hora antes del salto inicial.',
       '',
       '3. PARTE MÉDICO, LESIONES, DESCANSO Y RACHA DE 10 PARTIDOS:',
-      '   - Evalúa bajas confirmadas, jugadores en duda, suspensiones, fatiga (back-to-back, viajes largos), rotaciones del entrenador y rendimiento en los últimos 10 partidos / últimos 10 días.',
+      '   - Evalúa bajas confirmadas, fatiga (back-to-back, viajes largos), rotaciones y rendimiento en los últimos 10 partidos.',
       '',
       'FORMATO DE RESPUESTA OBLIGATORIO (EN ESPAÑOL, CLARO Y DIRECTO PARA APP MÓVIL):',
-      '1) TOP 3 SELECCIONES MULTIMERCADO (únicamente jugadas calificadas entre 80% y 90%, indicando deporte, mercado exacto y línea sugerida).',
-      '2) PROBABILIDAD EXACTA (80% - 90%) y justificación matemática/estadística de por qué supera el filtro del 80%.',
-      '3) PARTE MÉDICO, LESIONES Y FATIGA (impacto directo en puntos, goles, minutos o tarjetas).',
-      '4) ESTADÍSTICAS Y RACHAS (últimos 10 partidos, ritmo/pace, promedios de goles/puntos, córners, tarjetas, rendimiento individual y duelos directos).',
-      '5) LECTURA TÁCTICA Y POR PERIODOS/CUARTOS/MITADES.',
-      '6) NIVEL DE RIESGO Y GESTIÓN DE STAKE.'
+      '1) TOP 3 SELECCIONES MULTIMERCADO (únicamente jugadas calificadas entre 85% y 95%).',
+      '2) PROBABILIDAD EXACTA (85% - 95%) y justificación estadística de los últimos 10 partidos.',
+      '3) PARTE MÉDICO, LESIONES, FATIGA Y ESTADO ANÍMICO.',
+      '4) LECTURA TÁCTICA Y GESTIÓN DE STAKE.'
     ].join('\n');
 
     const userPrompt = [
@@ -284,7 +511,7 @@ async function procesarPronostico(req, res) {
       `Deporte: ${deporte}`,
       partido ? `Partido / Evento / Jugador: ${partido}` : '',
       `Enfoque de mercados: ${mercado}`,
-      `Rango de confianza exigido: ${umbralEfectivo}% - 90%`,
+      `Rango de confianza exigido: ${umbralEfectivo}% - 95%`,
       consulta ? `Consulta del usuario: ${consulta}` : '',
       contextoWeb ? `\nContexto reciente encontrado en la web (DuckDuckGo):\n- ${contextoWeb}` : ''
     ].filter(Boolean).join('\n');
@@ -318,7 +545,7 @@ async function procesarPronostico(req, res) {
 app.get('/health', (req, res) => {
   return res.status(200).json({
     ok: true,
-    estado: 'Servidor Gemini APK multideporte activo',
+    estado: 'Servidor Gemini APK multideporte activo (Agente Bwin 85%-95%)',
     modeloPrincipal: 'gemini-3.5-flash',
     horaColombia: obtenerFechaHoraColombia(),
     cacheItems: cachePronosticos.size
@@ -355,7 +582,7 @@ app.get('/', (req, res) => {
   if (fs.existsSync(indexInRoot)) {
     return res.sendFile(indexInRoot);
   }
-  return res.status(200).send('Servidor Gemini APK multideporte activo (80%-90%).');
+  return res.status(200).send('Servidor Gemini APK multideporte activo (Bwin 85%-95%).');
 });
 
 // ATRÁPALO-TODO UNIVERSAL: Cualquier POST desde la APK o AutoResponder va directo al pronóstico
@@ -379,7 +606,7 @@ app.use((req, res) => {
   if (fs.existsSync(indexInRoot)) {
     return res.sendFile(indexInRoot);
   }
-  return res.status(200).send('Servidor Gemini APK multideporte activo (80%-90%).');
+  return res.status(200).send('Servidor Gemini APK multideporte activo (Bwin 85%-95%).');
 });
 
 app.listen(PORT, () => {
