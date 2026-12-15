@@ -224,7 +224,6 @@ REGLA SUPREMA DE FIDELIDAD A LA IMAGEN (CERO DESVÍOS):
   const modelosGemini = [
     'gemini-3.5-flash',
     'gemini-3-flash-preview',
-    'gemini-2.5-flash'
   ];
 
   let ultimoError = null;
