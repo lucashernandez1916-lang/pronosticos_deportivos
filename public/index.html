@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>IA Pro 32 Deportes - Pronósticos</title>
+    <title>IA Pro Fútbol y Hockey - Solo 12</title>
     <style>
         * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
         body { background: #0f172a; color: #f8fafc; padding: 16px; }
@@ -17,10 +17,10 @@
             border: 1px solid #334155; background: #1e293b; color: #fff; font-size: 1rem;
         }
         input:focus, select:focus, textarea:focus { outline: none; border-color: #38bdf8; }
-        .alerta-nba {
-            display: none; background: #422006; border: 1px solid #f59e0b;
-            color: #fde68a; padding: 10px 12px; border-radius: 8px;
-            font-size: 0.85rem; margin-bottom: 14px;
+        .locked-pill {
+            padding: 12px; border-radius: 10px;
+            border: 1px solid #0284c7; background: #0f2942;
+            color: #7dd3fc; font-weight: 700; font-size: 0.95rem;
         }
         .upload-box {
             border: 2px dashed #38bdf8; border-radius: 10px; padding: 14px;
@@ -59,70 +59,30 @@
 </head>
 <body>
     <div class="container">
-        <h1>IA Pro 32 Deportes</h1>
-        <p class="subtitle">Análisis estadístico últimos 10 partidos (70% - 99%)</p>
+        <h1>IA Pro Fútbol y Hockey</h1>
+        <p class="subtitle">Análisis mundial · Mercado único: Solo 12</p>
 
         <div class="form-group">
             <label for="deporte">1. Selecciona el Deporte</label>
-            <select id="deporte" onchange="verificarNBA()">
+            <select id="deporte">
                 <option value="Fútbol">Fútbol</option>
-                <option value="Baloncesto NBA">Baloncesto (NBA)</option>
-                <option value="Baloncesto Internacional">Baloncesto Internacional</option>
-                <option value="Tenis">Tenis</option>
-                <option value="Béisbol MLB">Béisbol (MLB)</option>
-                <option value="Fútbol Americano NFL">Fútbol Americano (NFL)</option>
-                <option value="Hockey sobre Hielo NHL">Hockey sobre Hielo (NHL)</option>
-                <option value="Voleibol">Voleibol</option>
-                <option value="Balonmano">Balonmano</option>
-                <option value="Tenis de Mesa">Tenis de Mesa</option>
-                <option value="Bádminton">Bádminton</option>
-                <option value="Fútbol Sala">Fútbol Sala</option>
-                <option value="Fútbol Playa">Fútbol Playa</option>
-                <option value="Rugby Union">Rugby Union</option>
-                <option value="Rugby League">Rugby League</option>
-                <option value="Críquet">Críquet</option>
-                <option value="Boxeo">Boxeo</option>
-                <option value="MMA / UFC">MMA / UFC</option>
-                <option value="Fórmula 1">Fórmula 1</option>
-                <option value="MotoGP">MotoGP</option>
-                <option value="Ciclismo">Ciclismo</option>
-                <option value="Golf">Golf</option>
-                <option value="Snooker">Snooker</option>
-                <option value="Dardos">Dardos</option>
-                <option value="Waterpolo">Waterpolo</option>
-                <option value="Hockey sobre Césped">Hockey sobre Césped</option>
-                <option value="Vóley Playa">Vóley Playa</option>
-                <option value="Bandy">Bandy</option>
-                <option value="Floorball">Floorball</option>
-                <option value="Netball">Netball</option>
-                <option value="eSports">eSports</option>
-                <option value="Otro Deporte">Otro Deporte (Escribir abajo)</option>
-            </select>
-        </div>
-
-        <div id="alerta-nba" class="alerta-nba">
-            ⚠️ <strong>Aviso NBA:</strong> Para máxima precisión con bajas y quintetos confirmados, consulta siempre <strong>1 hora antes</strong> del inicio del partido.
-        </div>
-
-        <div class="form-group">
-            <label for="partido">2. Partido, Equipos o Jugadores</label>
-            <input type="text" id="partido" placeholder="Ej. Medellín vs Nacional / Lakers vs Celtics">
-        </div>
-
-        <div class="form-group">
-            <label for="mercado">3. Mercado a Analizar</label>
-            <select id="mercado">
-                <option value="Mejor Jugada Global (70% - 99%)">Mejor Jugada Global (70% - 99%)</option>
-                <option value="Remates / Tiros a Puerta / Puntos">Remates / Tiros / Puntos (Equipos y Jugadores)</option>
-                <option value="Over / Under (Goles, Puntos, Juegos)">Over / Under (Más / Menos)</option>
-                <option value="Ganador / Doble Oportunidad / Hándicap">Ganador / Doble Oportunidad / Hándicap</option>
-                <option value="Córners / Tarjetas / Estadísticas">Córners / Tarjetas / Estadísticas</option>
-                <option value="Analizar Cuotas de la Imagen">Analizar Cuotas de la Captura de Pantalla</option>
+                <option value="Hockey sobre Hielo">Hockey sobre Hielo</option>
             </select>
         </div>
 
         <div class="form-group">
-            <label>4. Captura de Bwin / Casa de Apuestas (Opcional)</label>
+            <label>2. Mercado</label>
+            <div class="locked-pill">Solo 12 (Gana Local o Visitante — sin empate)</div>
+            <input type="hidden" id="mercado" value="12">
+        </div>
+
+        <div class="form-group">
+            <label for="partido">3. Partido o Equipos</label>
+            <input type="text" id="partido" placeholder="Ej. Medellín vs Nacional / Maple Leafs vs Bruins">
+        </div>
+
+        <div class="form-group">
+            <label>4. Captura de Casa de Apuestas (Opcional)</label>
             <label class="upload-box" for="captura">
                 📸 Toca aquí para subir o tomar pantallazo
                 <input type="file" id="captura" accept="image/*" onchange="procesarImagen(event)">
@@ -135,21 +95,19 @@
         </div>
 
         <div class="form-group">
-            <label for="notas">5. Notas o Línea Específica (Opcional)</label>
-            <input type="text" id="notas" placeholder="Ej. Analizar línea +2.5 goles o remates del delantero">
+            <label for="notas">5. Notas o Condición (Opcional)</label>
+            <input type="text" id="notas" placeholder="Ej. Validar porteros titulares o regla RT/OT">
         </div>
 
-        <!-- Botón de Gemini para revisar la jugada ANTES de sacar las recomendaciones -->
         <button class="btn-gemini" id="btn-gemini-jugada" type="button" onclick="revisarConGemini('jugada')">
-            Consultar con IA de Gemini esta jugada
+            Consultar con IA de Gemini esta jugada (Solo 12)
         </button>
         <div id="panel-gemini-jugada" class="panel-gemini"></div>
 
-        <button class="btn-primary" id="btn-consultar" onclick="generarPronostico()">Analizar y Sacar Mejor Jugada</button>
+        <button class="btn-primary" id="btn-consultar" onclick="generarPronostico()">Analizar y Sacar Mejor Jugada (12)</button>
 
         <div id="resultado"></div>
 
-        <!-- Botón de Gemini MÁS ABAJO para revisar estadísticas -->
         <button class="btn-gemini" id="btn-gemini-estadisticas" type="button" onclick="revisarConGemini('estadisticas')">
             Revisar estadísticas con Gemini AI
         </button>
@@ -157,19 +115,13 @@
     </div>
 
     <script>
-        // URL base: si abre en APK (localhost) apunta a Render; si abre en web usa su mismo dominio
         const RENDER_URL = 'https://pronosticos-deportivos.onrender.com';
         const API_BASE = (window.location.hostname === 'localhost' || window.location.protocol === 'capacitor:')
             ? RENDER_URL
             : '';
+        const MERCADO_FIJO = '12';
 
         let imagenBase64 = null;
-
-        function verificarNBA() {
-            const deporte = document.getElementById('deporte').value;
-            const alerta = document.getElementById('alerta-nba');
-            alerta.style.display = (deporte === 'Baloncesto NBA') ? 'block' : 'none';
-        }
 
         function procesarImagen(event) {
             const file = event.target.files[0];
@@ -179,7 +131,6 @@
             reader.onload = function(e) {
                 const img = new Image();
                 img.onload = function() {
-                    // Comprimir imagen a máximo 1024px para subida rápida desde celular
                     const canvas = document.createElement('canvas');
                     const maxDim = 1024;
                     let w = img.width;
@@ -216,12 +167,11 @@
 
             const deporte = document.getElementById('deporte').value;
             const partido = document.getElementById('partido').value.trim();
-            const mercado = document.getElementById('mercado').value;
             const notas = document.getElementById('notas').value.trim();
             const resultadoPrevio = document.getElementById('resultado').innerText.trim();
 
             if (!partido && !imagenBase64 && !notas && !resultadoPrevio) {
-                alert('Escribe el partido/jugada o sube un pantallazo para consultar con Gemini.');
+                alert('Escribe el partido o sube un pantallazo para consultar con Gemini.');
                 return;
             }
 
@@ -229,14 +179,14 @@
             panel.style.display = 'block';
             panel.innerText = esEstadisticas
                 ? 'Consultando estadísticas con Gemini AI...'
-                : 'Consultando con IA de Gemini esta jugada...';
+                : 'Consultando con IA de Gemini esta jugada (Solo 12)...';
 
             const consultaArmada = [
-                deporte ? `Deporte: ${deporte}` : '',
+                `Deporte: ${deporte}`,
+                `Mercado: ${MERCADO_FIJO}`,
                 partido ? `Partido/Equipos: ${partido}` : '',
-                mercado ? `Mercado: ${mercado}` : '',
-                notas ? `Notas/Línea: ${notas}` : '',
-                (esEstadisticas && resultadoPrevio) ? `Contexto/Jugadas: ${resultadoPrevio}` : ''
+                notas ? `Notas: ${notas}` : '',
+                (esEstadisticas && resultadoPrevio) ? `Contexto: ${resultadoPrevio}` : ''
             ].filter(Boolean).join(' | ');
 
             try {
@@ -245,6 +195,8 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         modo,
+                        deporte,
+                        mercado: MERCADO_FIJO,
                         consulta: consultaArmada,
                         imagen: imagenBase64
                     })
@@ -263,26 +215,25 @@
             const resDiv = document.getElementById('resultado');
             const deporte = document.getElementById('deporte').value;
             const partido = document.getElementById('partido').value.trim();
-            const mercado = document.getElementById('mercado').value;
             const notas = document.getElementById('notas').value.trim();
 
             if (!partido && !imagenBase64) {
-                alert('Escribe el partido/equipo o sube un pantallazo para analizar.');
+                alert('Escribe el partido/equipos o sube un pantallazo para analizar.');
                 return;
             }
 
             btn.disabled = true;
             btn.innerText = 'Analizando estadísticas...';
             resDiv.style.display = 'block';
-            resDiv.innerText = 'Consultando los últimos 10 partidos y calculando probabilidades (70% - 99%)...';
+            resDiv.innerText = 'Evaluando partidos para mercado Solo 12...';
 
             const payload = {
-                deporte: deporte,
-                deportes: deporte,
+                deporte,
+                deportes: [deporte],
                 partido: partido || 'Ver imagen adjunta',
                 equipo: partido || 'Ver imagen adjunta',
-                mercado: mercado,
-                notas: notas,
+                mercado: MERCADO_FIJO,
+                notas,
                 imagen: imagenBase64
             };
 
@@ -298,7 +249,7 @@
                 resDiv.innerText = 'Error al conectar con el servidor: ' + err.message;
             } finally {
                 btn.disabled = false;
-                btn.innerText = 'Analizar y Sacar Mejor Jugada';
+                btn.innerText = 'Analizar y Sacar Mejor Jugada (12)';
             }
         }
     </script>
