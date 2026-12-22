@@ -721,3 +721,102 @@ Cruce de referencia: 365Scores (rachas, dinámica de equipos y estado general). 
     if (!revision) {
       revision = await consultarGeminiDirecto({
         systemInstruction,
+        promptTexto,
+        imagenObj,
+        temperature: 0.2,
+        maxTokens: 1800
+      });
+    }
+
+    if (!revision) {
+      throw new Error('No se pudo completar el cruce con 365Scores.');
+    }
+
+    return res.status(200).json({
+      ok: true,
+      fuente: '365Scores',
+      config: CONFIG_ESTRATEGIA,
+      horaColombia,
+      respuesta: revision,
+      text: revision
+    });
+  } catch (err) {
+    console.error('Error en /api/365scores-revisar:', err);
+    return res.status(500).json({
+      ok: false,
+      error: 'Error al consultar 365Scores.',
+      detalle: err?.message || String(err)
+    });
+  }
+});
+
+app.get('/health', (req, res) => {
+  return res.status(200).json({
+    ok: true,
+    estado: 'Servidor Fútbol + Hockey Mundial activo (Bwin 12 | Top 3 Mixto | 80-85% Flexible | 3H)',
+    config: CONFIG_ESTRATEGIA,
+    fuentes: FUENTES_ESTADISTICAS,
+    proveedor: 'gemini+openrouter',
+    modeloGemini: MODELO_GEMINI_FLASH,
+    modelosRespaldo: MODELOS_OPENROUTER,
+    horaColombia: obtenerFechaHoraColombia(),
+    cacheItems: cachePronosticos.size,
+    latidos10s: {
+      intervaloMs: INTERVALO_LATIDO_MS,
+      totalLatidos,
+      ultimoLatido
+    }
+  });
+});
+
+app.get('/clear-cache', (req, res) => {
+  cachePronosticos.clear();
+  return res.status(200).json({ ok: true, mensaje: 'Caché limpiada correctamente.' });
+});
+
+const publicDir = path.join(__dirname, 'public');
+if (fs.existsSync(publicDir)) app.use(express.static(publicDir));
+
+const imagesDir = path.join(__dirname, 'images');
+if (fs.existsSync(imagesDir)) app.use('/images', express.static(imagesDir));
+
+app.get('/', (req, res) => {
+  if (extraerTexto(req.query)) return procesarPronostico(req, res);
+  const indexInPublic = path.join(publicDir, 'index.html');
+  const indexInRoot = path.join(__dirname, 'index.html');
+  if (fs.existsSync(indexInPublic)) return res.sendFile(indexInPublic);
+  if (fs.existsSync(indexInRoot)) return res.sendFile(indexInRoot);
+  return res.status(200).send('Servidor Fútbol + Hockey Mundial activo (Bwin 12 | Top 3 Mixto | 80-85%).');
+});
+
+app.post('/api/pronostico', procesarPronostico);
+app.post(/.*/, procesarPronostico);
+
+app.get(/^\/api\/.*/, (req, res) => {
+  if (extraerTexto(req.query)) return procesarPronostico(req, res);
+  return res.status(200).json({ ok: true, mensaje: 'Endpoint listo para POST con pantallazo de Bwin.' });
+});
+
+app.use((req, res) => {
+  const indexInPublic = path.join(publicDir, 'index.html');
+  const indexInRoot = path.join(__dirname, 'index.html');
+  if (fs.existsSync(indexInPublic)) return res.sendFile(indexInPublic);
+  if (fs.existsSync(indexInRoot)) return res.sendFile(indexInRoot);
+  return res.status(200).send('Servidor Fútbol + Hockey Mundial activo (Bwin 12 | Top 3 Mixto | 80-85%).');
+});
+
+app.listen(PORT, () => {
+  console.log(`Servidor Fútbol + Hockey 12 activo en puerto ${PORT} | ${obtenerFechaHoraColombia()}`);
+  const baseUrl = process.env.RENDER_EXTERNAL_URL || process.env.APP_URL || `http://127.0.0.1:${PORT}`;
+  const healthUrl = `${baseUrl.replace(/\/+$/, '')}/health`;
+
+  setInterval(async () => {
+    try {
+      const resp = await fetch(healthUrl, { method: 'GET' });
+      if (resp.ok) {
+        totalLatidos += 1;
+        ultimoLatido = obtenerFechaHoraColombia();
+      }
+    } catch (_) {}
+  }, INTERVALO_LATIDO_MS);
+});
