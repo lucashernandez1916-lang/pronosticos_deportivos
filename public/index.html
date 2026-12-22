@@ -7,7 +7,7 @@
     <style>
         * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
         body { background: #0f172a; color: #f8fafc; padding: 16px; }
-        .container { max-width: 600px; margin: 0 auto; }
+        .container { max-width: 620px; margin: 0 auto; }
         h1 { text-align: center; margin-bottom: 6px; color: #38bdf8; font-size: 1.5rem; }
         .subtitle { text-align: center; color: #94a3b8; font-size: 0.85rem; margin-bottom: 18px; }
         .form-group { margin-bottom: 14px; }
@@ -33,34 +33,40 @@
             background: #dc2626; color: white; border: none; padding: 6px 12px;
             border-radius: 6px; font-size: 0.8rem; margin-top: 6px; cursor: pointer; width: auto;
         }
-        button.btn-primary {
-            width: 100%; padding: 15px; border-radius: 10px; border: none;
-            background: #2563eb; color: white; font-size: 1.05rem; font-weight: bold;
-            cursor: pointer; margin-top: 8px;
+        button {
+            width: 100%; border-radius: 10px; font-weight: 700; cursor: pointer; margin-top: 10px;
         }
-        button.btn-primary:disabled { background: #475569; cursor: not-allowed; }
-        button.btn-gemini {
-            width: 100%; padding: 13px; border-radius: 10px; border: 1px solid #0ea5e9;
-            background: #0f2942; color: #7dd3fc; font-size: 0.98rem; font-weight: bold;
-            cursor: pointer; margin-top: 10px;
+        button:disabled { background: #334155; color: #94a3b8; border-color: #475569; cursor: not-allowed; }
+        .btn-primary {
+            padding: 15px; border: none; background: #2563eb; color: #fff; font-size: 1.05rem;
         }
-        button.btn-gemini:disabled { background: #334155; color: #94a3b8; border-color: #475569; cursor: not-allowed; }
-        .panel-gemini {
+        .btn-top3 {
+            padding: 13px; border: 1px solid #10b981; background: #064e3b; color: #a7f3d0; font-size: 0.98rem;
+        }
+        .btn-gemini {
+            padding: 13px; border: 1px solid #0ea5e9; background: #0f2942; color: #7dd3fc; font-size: 0.98rem;
+        }
+        .btn-openrouter {
+            padding: 13px; border: 1px solid #a855f7; background: #2e1065; color: #e9d5ff; font-size: 0.98rem;
+        }
+        .btn-365 {
+            padding: 13px; border: 1px solid #f59e0b; background: #451a03; color: #fde68a; font-size: 0.98rem;
+        }
+        .panel {
             margin-top: 12px; padding: 14px; border-radius: 10px;
-            background: #132238; border: 1px solid #0284c7;
-            display: none; white-space: pre-wrap; line-height: 1.5; font-size: 0.92rem; color: #e0f2fe;
+            display: none; white-space: pre-wrap; line-height: 1.55; font-size: 0.93rem;
         }
-        #resultado {
-            margin-top: 18px; padding: 16px; border-radius: 10px;
-            background: #1e293b; border: 1px solid #334155;
-            display: none; white-space: pre-wrap; line-height: 1.55; font-size: 0.95rem;
-        }
+        #resultado { background: #1e293b; border: 1px solid #334155; color: #f8fafc; margin-top: 16px; }
+        #panel-top3 { background: #062e24; border: 1px solid #10b981; color: #d1fae5; }
+        .panel-gemini { background: #132238; border: 1px solid #0284c7; color: #e0f2fe; }
+        #panel-openrouter { background: #1e1038; border: 1px solid #a855f7; color: #f3e8ff; }
+        #panel-365 { background: #291506; border: 1px solid #f59e0b; color: #fef3c7; }
     </style>
 </head>
 <body>
     <div class="container">
         <h1>IA Pro Fútbol y Hockey</h1>
-        <p class="subtitle">Análisis mundial · Mercado único: Solo 12</p>
+        <p class="subtitle">Análisis mundial · Mercado único: Solo 12 · Filtro mínimo 80%</p>
 
         <div class="form-group">
             <label for="deporte">1. Selecciona el Deporte</label>
@@ -78,7 +84,7 @@
 
         <div class="form-group">
             <label for="partido">3. Partido o Equipos</label>
-            <input type="text" id="partido" placeholder="Ej. Medellín vs Nacional / Maple Leafs vs Bruins">
+            <input type="text" id="partido" placeholder="Ej. Calgary Flames vs Dallas Stars / Maple Leafs vs Bruins">
         </div>
 
         <div class="form-group">
@@ -96,22 +102,38 @@
 
         <div class="form-group">
             <label for="notas">5. Notas o Condición (Opcional)</label>
-            <input type="text" id="notas" placeholder="Ej. Validar porteros titulares o regla RT/OT">
+            <input type="text" id="notas" placeholder="Ej. Validar porteros titulares, bajas o regla RT/OT">
         </div>
+
+        <button class="btn-primary" id="btn-consultar" type="button" onclick="generarPronostico()">
+            Analizar y Sacar Mejor Jugada (12)
+        </button>
+        <div id="resultado" class="panel"></div>
+
+        <button class="btn-top3" id="btn-top3" type="button" onclick="cargarTop3Dia()">
+            3 Mejores Jugadas del Día (Solo 12)
+        </button>
+        <div id="panel-top3" class="panel"></div>
 
         <button class="btn-gemini" id="btn-gemini-jugada" type="button" onclick="revisarConGemini('jugada')">
             Consultar con IA de Gemini esta jugada (Solo 12)
         </button>
-        <div id="panel-gemini-jugada" class="panel-gemini"></div>
+        <div id="panel-gemini-jugada" class="panel panel-gemini"></div>
 
-        <button class="btn-primary" id="btn-consultar" onclick="generarPronostico()">Analizar y Sacar Mejor Jugada (12)</button>
+        <button class="btn-openrouter" id="btn-openrouter" type="button" onclick="revisarConOpenRouter()">
+            Consultar con OpenRouter (Solo 12)
+        </button>
+        <div id="panel-openrouter" class="panel"></div>
 
-        <div id="resultado"></div>
+        <button class="btn-365" id="btn-365" type="button" onclick="revisarEn365Scores()">
+            Analizar jugada en 365Scores (Solo 12)
+        </button>
+        <div id="panel-365" class="panel"></div>
 
         <button class="btn-gemini" id="btn-gemini-estadisticas" type="button" onclick="revisarConGemini('estadisticas')">
             Revisar estadísticas con Gemini AI
         </button>
-        <div id="panel-gemini-estadisticas" class="panel-gemini"></div>
+        <div id="panel-gemini-estadisticas" class="panel panel-gemini"></div>
     </div>
 
     <script>
@@ -120,12 +142,83 @@
             ? RENDER_URL
             : '';
         const MERCADO_FIJO = '12';
+        const UMBRAL_MINIMO = 80;
+
+        const PANEL_IDS = [
+            'resultado',
+            'panel-top3',
+            'panel-gemini-jugada',
+            'panel-openrouter',
+            'panel-365',
+            'panel-gemini-estadisticas'
+        ];
 
         let imagenBase64 = null;
+        let turnoActual = 0;
+        let controladorActivo = null;
+
+        function iniciarNuevoTurno(excluirPanelId = null) {
+            if (controladorActivo) {
+                controladorActivo.abort();
+            }
+            controladorActivo = new AbortController();
+            turnoActual += 1;
+
+            PANEL_IDS.forEach((id) => {
+                if (id === excluirPanelId) return;
+                const el = document.getElementById(id);
+                el.innerText = '';
+                el.style.display = 'none';
+            });
+
+            return { turno: turnoActual, signal: controladorActivo.signal };
+        }
+
+        function mostrarPanel(id, texto) {
+            const el = document.getElementById(id);
+            el.style.display = 'block';
+            el.innerText = texto;
+        }
+
+        function obtenerContextoFormulario() {
+            return {
+                deporte: document.getElementById('deporte').value,
+                partido: document.getElementById('partido').value.trim(),
+                notas: document.getElementById('notas').value.trim(),
+                mercado: MERCADO_FIJO,
+                umbralMinimo: UMBRAL_MINIMO,
+                zonaHoraria: 'America/Bogota'
+            };
+        }
+
+        async function postJSON(ruta, payload, signal) {
+            const response = await fetch(`${API_BASE}${ruta}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+                signal
+            });
+
+            const rawText = await response.text();
+            let data = {};
+            try {
+                data = rawText ? JSON.parse(rawText) : {};
+            } catch {
+                data = { respuesta: rawText };
+            }
+
+            if (!response.ok) {
+                throw new Error(data.error || data.message || `HTTP ${response.status}`);
+            }
+
+            return data.respuesta || data.pronostico || data.text || JSON.stringify(data, null, 2);
+        }
 
         function procesarImagen(event) {
             const file = event.target.files[0];
             if (!file) return;
+
+            iniciarNuevoTurno();
 
             const reader = new FileReader();
             reader.onload = function(e) {
@@ -141,8 +234,7 @@
                     }
                     canvas.width = w;
                     canvas.height = h;
-                    const ctx = canvas.getContext('2d');
-                    ctx.drawImage(img, 0, 0, w, h);
+                    canvas.getContext('2d').drawImage(img, 0, 0, w, h);
 
                     imagenBase64 = canvas.toDataURL('image/jpeg', 0.8);
                     document.getElementById('preview-img').src = imagenBase64;
@@ -158,98 +250,219 @@
             document.getElementById('captura').value = '';
             document.getElementById('preview-container').style.display = 'none';
             document.getElementById('preview-img').src = '';
-        }
-
-        async function revisarConGemini(modo) {
-            const esEstadisticas = modo === 'estadisticas';
-            const btn = document.getElementById(esEstadisticas ? 'btn-gemini-estadisticas' : 'btn-gemini-jugada');
-            const panel = document.getElementById(esEstadisticas ? 'panel-gemini-estadisticas' : 'panel-gemini-jugada');
-
-            const deporte = document.getElementById('deporte').value;
-            const partido = document.getElementById('partido').value.trim();
-            const notas = document.getElementById('notas').value.trim();
-            const resultadoPrevio = document.getElementById('resultado').innerText.trim();
-
-            if (!partido && !imagenBase64 && !notas && !resultadoPrevio) {
-                alert('Escribe el partido o sube un pantallazo para consultar con Gemini.');
-                return;
-            }
-
-            btn.disabled = true;
-            panel.style.display = 'block';
-            panel.innerText = esEstadisticas
-                ? 'Consultando estadísticas con Gemini AI...'
-                : 'Consultando con IA de Gemini esta jugada (Solo 12)...';
-
-            const consultaArmada = [
-                `Deporte: ${deporte}`,
-                `Mercado: ${MERCADO_FIJO}`,
-                partido ? `Partido/Equipos: ${partido}` : '',
-                notas ? `Notas: ${notas}` : '',
-                (esEstadisticas && resultadoPrevio) ? `Contexto: ${resultadoPrevio}` : ''
-            ].filter(Boolean).join(' | ');
-
-            try {
-                const response = await fetch(`${API_BASE}/api/gemini-revisar`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        modo,
-                        deporte,
-                        mercado: MERCADO_FIJO,
-                        consulta: consultaArmada,
-                        imagen: imagenBase64
-                    })
-                });
-                const data = await response.json();
-                panel.innerText = data.respuesta || data.text || data.error || 'Sin respuesta de Gemini.';
-            } catch (err) {
-                panel.innerText = 'Error al conectar con Gemini: ' + err.message;
-            } finally {
-                btn.disabled = false;
-            }
+            iniciarNuevoTurno();
         }
 
         async function generarPronostico() {
-            const btn = document.getElementById('btn-consultar');
-            const resDiv = document.getElementById('resultado');
-            const deporte = document.getElementById('deporte').value;
-            const partido = document.getElementById('partido').value.trim();
-            const notas = document.getElementById('notas').value.trim();
-
-            if (!partido && !imagenBase64) {
+            const ctx = obtenerContextoFormulario();
+            if (!ctx.partido && !imagenBase64) {
                 alert('Escribe el partido/equipos o sube un pantallazo para analizar.');
                 return;
             }
 
+            const { turno, signal } = iniciarNuevoTurno();
+            const btn = document.getElementById('btn-consultar');
             btn.disabled = true;
             btn.innerText = 'Analizando estadísticas...';
-            resDiv.style.display = 'block';
-            resDiv.innerText = 'Evaluando partidos para mercado Solo 12...';
-
-            const payload = {
-                deporte,
-                deportes: [deporte],
-                partido: partido || 'Ver imagen adjunta',
-                equipo: partido || 'Ver imagen adjunta',
-                mercado: MERCADO_FIJO,
-                notas,
-                imagen: imagenBase64
-            };
+            mostrarPanel('resultado', 'Evaluando partidos para mercado Solo 12 (mínimo 80%)...');
 
             try {
-                const response = await fetch(`${API_BASE}/api/pronostico`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(payload)
-                });
-                const data = await response.json();
-                resDiv.innerText = data.respuesta || data.pronostico || data.text || JSON.stringify(data);
+                const texto = await postJSON('/api/pronostico', {
+                    ...ctx,
+                    deportes: [ctx.deporte],
+                    partido: ctx.partido || 'Ver imagen adjunta',
+                    equipo: ctx.partido || 'Ver imagen adjunta',
+                    imagen: imagenBase64
+                }, signal);
+
+                if (turno !== turnoActual) return;
+                mostrarPanel('resultado', texto);
             } catch (err) {
-                resDiv.innerText = 'Error al conectar con el servidor: ' + err.message;
+                if (err.name === 'AbortError' || turno !== turnoActual) return;
+                mostrarPanel('resultado', 'Error al analizar: ' + err.message);
             } finally {
-                btn.disabled = false;
-                btn.innerText = 'Analizar y Sacar Mejor Jugada (12)';
+                if (turno === turnoActual) {
+                    btn.disabled = false;
+                    btn.innerText = 'Analizar y Sacar Mejor Jugada (12)';
+                }
+            }
+        }
+
+        async function cargarTop3Dia() {
+            const ctx = obtenerContextoFormulario();
+            const { turno, signal } = iniciarNuevoTurno();
+            const btn = document.getElementById('btn-top3');
+            btn.disabled = true;
+            btn.innerText = 'Buscando Top 3 del día...';
+            mostrarPanel(
+                'panel-top3',
+                'Buscando y filtrando las 3 mejores jugadas del día (Solo 12, >= 80%, bajas, porteros y estado anímico)...'
+            );
+
+            const criteriosTop3 = {
+                cantidad: 3,
+                mercado: MERCADO_FIJO,
+                umbralMinimo: UMBRAL_MINIMO,
+                zonaHoraria: 'America/Bogota',
+                casaPrioritaria: 'Bwin',
+                enfoque: 'equipos',
+                exigirBajasYPorteros: true,
+                exigirEstadoAnimico: true,
+                exigirRachaYFatiga: true,
+                sinRelleno: true
+            };
+
+            const instruccionTop3 = [
+                `Deporte: ${ctx.deporte}`,
+                `Mercado único: ${MERCADO_FIJO}`,
+                `Asimetría mínima: ${UMBRAL_MINIMO}%`,
+                'Validar bajas, lesiones y porteros titulares (en hockey)',
+                'Validar estado anímico, racha reciente y fatiga/viajes',
+                'No rellenar si no hay 3 jugadas que cumplan',
+                ctx.notas ? `Notas extra: ${ctx.notas}` : ''
+            ].filter(Boolean).join(' | ');
+
+            try {
+                const texto = await postJSON('/api/top3-dia', {
+                    ...ctx,
+                    criterios: criteriosTop3,
+                    consulta: instruccionTop3,
+                    imagen: imagenBase64
+                }, signal);
+
+                if (turno !== turnoActual) return;
+                mostrarPanel('panel-top3', texto);
+            } catch (err) {
+                if (err.name === 'AbortError' || turno !== turnoActual) return;
+                mostrarPanel('panel-top3', 'Error cargando Top 3: ' + err.message);
+            } finally {
+                if (turno === turnoActual) {
+                    btn.disabled = false;
+                    btn.innerText = '3 Mejores Jugadas del Día (Solo 12)';
+                }
+            }
+        }
+
+        async function revisarConGemini(modo) {
+            const ctx = obtenerContextoFormulario();
+            const esEstadisticas = modo === 'estadisticas';
+            const panelId = esEstadisticas ? 'panel-gemini-estadisticas' : 'panel-gemini-jugada';
+            const btnId = esEstadisticas ? 'btn-gemini-estadisticas' : 'btn-gemini-jugada';
+
+            if (!ctx.partido && !imagenBase64 && !ctx.notas) {
+                alert('Escribe el partido, notas o sube un pantallazo para consultar con Gemini.');
+                return;
+            }
+
+            const { turno, signal } = iniciarNuevoTurno();
+            const btn = document.getElementById(btnId);
+            btn.disabled = true;
+            mostrarPanel(panelId, esEstadisticas
+                ? 'Consultando estadísticas con Gemini AI...'
+                : 'Consultando con IA de Gemini esta jugada (Solo 12)...');
+
+            const consultaArmada = [
+                `Deporte: ${ctx.deporte}`,
+                `Mercado: ${MERCADO_FIJO}`,
+                `Filtro mínimo: ${UMBRAL_MINIMO}%`,
+                ctx.partido ? `Partido/Equipos: ${ctx.partido}` : '',
+                ctx.notas ? `Notas: ${ctx.notas}` : ''
+            ].filter(Boolean).join(' | ');
+
+            try {
+                const texto = await postJSON('/api/gemini-revisar', {
+                    ...ctx,
+                    modo,
+                    consulta: consultaArmada,
+                    imagen: imagenBase64
+                }, signal);
+
+                if (turno !== turnoActual) return;
+                mostrarPanel(panelId, texto);
+            } catch (err) {
+                if (err.name === 'AbortError' || turno !== turnoActual) return;
+                mostrarPanel(panelId, 'Error al conectar con Gemini: ' + err.message);
+            } finally {
+                if (turno === turnoActual) btn.disabled = false;
+            }
+        }
+
+        async function revisarConOpenRouter() {
+            const ctx = obtenerContextoFormulario();
+            if (!ctx.partido && !imagenBase64 && !ctx.notas) {
+                alert('Escribe el partido, notas o sube un pantallazo para consultar con OpenRouter.');
+                return;
+            }
+
+            const { turno, signal } = iniciarNuevoTurno();
+            const btn = document.getElementById('btn-openrouter');
+            btn.disabled = true;
+            mostrarPanel('panel-openrouter', 'Consultando con OpenRouter (Solo 12)...');
+
+            const consultaArmada = [
+                `Deporte: ${ctx.deporte}`,
+                `Mercado: ${MERCADO_FIJO}`,
+                `Filtro mínimo: ${UMBRAL_MINIMO}%`,
+                ctx.partido ? `Partido/Equipos: ${ctx.partido}` : '',
+                ctx.notas ? `Notas: ${ctx.notas}` : ''
+            ].filter(Boolean).join(' | ');
+
+            try {
+                const texto = await postJSON('/api/openrouter-revisar', {
+                    ...ctx,
+                    consulta: consultaArmada,
+                    imagen: imagenBase64
+                }, signal);
+
+                if (turno !== turnoActual) return;
+                mostrarPanel('panel-openrouter', texto);
+            } catch (err) {
+                if (err.name === 'AbortError' || turno !== turnoActual) return;
+                mostrarPanel('panel-openrouter', 'Error al conectar con OpenRouter: ' + err.message);
+            } finally {
+                if (turno === turnoActual) btn.disabled = false;
+            }
+        }
+
+        async function revisarEn365Scores() {
+            const ctx = obtenerContextoFormulario();
+            if (!ctx.partido && !imagenBase64 && !ctx.notas) {
+                alert('Escribe el partido, notas o sube un pantallazo para revisar en 365Scores.');
+                return;
+            }
+
+            const { turno, signal } = iniciarNuevoTurno();
+            const btn = document.getElementById('btn-365');
+            btn.disabled = true;
+            mostrarPanel(
+                'panel-365',
+                'Cruzando jugada con 365Scores (rachas, bajas, porteros y estado anímico)...'
+            );
+
+            const consulta365 = [
+                'Fuente de cruce: 365Scores',
+                `Deporte: ${ctx.deporte}`,
+                `Mercado: ${MERCADO_FIJO}`,
+                `Filtro mínimo: ${UMBRAL_MINIMO}%`,
+                ctx.partido ? `Partido/Equipos: ${ctx.partido}` : '',
+                ctx.notas ? `Notas: ${ctx.notas}` : ''
+            ].filter(Boolean).join(' | ');
+
+            try {
+                const texto = await postJSON('/api/365scores-revisar', {
+                    ...ctx,
+                    fuente: '365Scores',
+                    consulta: consulta365,
+                    imagen: imagenBase64
+                }, signal);
+
+                if (turno !== turnoActual) return;
+                mostrarPanel('panel-365', texto);
+            } catch (err) {
+                if (err.name === 'AbortError' || turno !== turnoActual) return;
+                mostrarPanel('panel-365', 'Error al consultar 365Scores: ' + err.message);
+            } finally {
+                if (turno === turnoActual) btn.disabled = false;
             }
         }
     </script>
