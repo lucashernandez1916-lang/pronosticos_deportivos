@@ -11,7 +11,6 @@ const app = express();
 const PORT = process.env.PORT || 10000;
 
 app.use(cors());
-// Límite ampliado a 25mb para recibir pantallazos HD de Bwin sin errores
 app.use(express.json({ limit: '25mb' }));
 app.use(express.urlencoded({ extended: true, limit: '25mb' }));
 
@@ -20,27 +19,41 @@ app.use(express.urlencoded({ extended: true, limit: '25mb' }));
 // =========================================================================
 const CONFIG_ESTRATEGIA = {
   deportesPermitidos: ['futbol', 'hockey_sobre_hielo'],
-  mercadoUnico: '12', // Doble Oportunidad 12 (local o visitante, sin empate)
-  topMaximoMixto: 3, // Top 3 jugadas combinadas fútbol/hockey
-  umbralMinimoConfianza: 80, // Corte duro: < 80% se descarta y no se consulta/apuesta
-  ventanaPreviaHoras: 3, // Partidos en curso o hasta 3 horas antes del inicio
-  hockeyReconsultaMinutos: 60, // Regla de oro: validar porteros/alineaciones 1h antes
-  exigirAsimetriaExtrema: true, // Archi-favoritos vs coleros / mala racha
-  minimoFuentesCruce: 2
+  ligasHockeyPrioritarias: ['NHL', 'DEL', 'National League (Suiza)'],
+  mercadoUnico: '12',
+  mercadosDobleOportunidad: ['1X', '2X', '12'],
+  topMaximoMixto: 3,
+  rangoConfianzaMin: 80,
+  rangoConfianzaMax: 85,
+  ventanaPreviaHoras: 3,
+  hockeyReconsultaMinutos: 60,
+  exigirAsimetriaExtrema: true,
+  minimoFuentesCruce: 2,
+  permitirRelleno: false
 };
 
-// Fuentes estadísticas priorizadas para auditoría (sin inventar datos)
 const FUENTES_ESTADISTICAS = {
   futbol: {
-    principal: ['sofascore.com', 'flashscore.es', 'soccerway.com', 'footystats.org'],
+    principal: ['sofascore.com', 'flashscore.es', 'soccerway.com', 'footystats.org', '365scores.com'],
     avanzadas: ['fotmob.com', 'fbref.com', 'understat.com', 'whoscored.com', 'transfermarkt.com']
   },
   hockey: {
     nhl: ['nhl.com', 'naturalstattrick.com', 'moneypuck.com', 'hockey-reference.com'],
     confirmacionPorteros1h: ['dailyfaceoff.com'],
-    ligasMundiales: ['eliteprospects.com', 'flashscore.es', 'sofascore.com']
+    ligasMundiales: ['eliteprospects.com', 'flashscore.es', 'sofascore.com', '365scores.com']
   }
 };
+
+const SYSTEM_PROMPT_HOCKEY_AUDITORIA = `
+Eres un analista deportivo especializado en hockey sobre hielo (NHL, DEL y National League de Suiza) y fútbol en mercados de doble oportunidad (1X, 2X, 12).
+Reglas obligatorias anti-alucinación:
+1. NO inventes estadísticas, resultados, lesiones, porteros, posiciones en tabla ni porcentajes.
+2. Si un dato no está verificado y vigente en hora de Colombia (America/Bogota), escribe "NO VERIFICADO".
+3. Enfoque estrictamente de EQUIPOS (nunca props individuales ni relleno).
+4. Audita por equipo: últimos 10 partidos, partidos sin prórroga (OT/SO) en esos 10, posición en tabla, bajas/lesiones importantes, porteros titulares/suplentes, rendimiento relativo de defensas y delanteros, viajes largos/fatiga y estado anímico.
+5. Prioriza cruces de equipo sólido/estable contra equipo muy irregular.
+6. Filtro de rango 80%–85%: SOLO aprueba jugadas dentro de 80%–85% si tienen respaldo real. Si quedan fuera de rango o faltan candados, responde "PASE / SIN JUGADA APTA" y explica qué faltó.
+`.trim();
 
 // Caché en memoria (30 minutos)
 const CACHE_TTL_MS = 30 * 60 * 1000;
@@ -69,7 +82,6 @@ function guardarEnCache(clave, valor) {
   });
 }
 
-// Fecha y hora actual en Colombia (America/Bogota)
 function obtenerFechaHoraColombia() {
   try {
     return new Intl.DateTimeFormat('es-CO', {
@@ -82,7 +94,6 @@ function obtenerFechaHoraColombia() {
   }
 }
 
-// Extrae texto real sin caer en "[object Object]" aunque venga anidado desde APK o AutoResponder
 function extraerTexto(valor, profundidad = 0) {
   if (valor === null || valor === undefined || profundidad > 4) return '';
   if (typeof valor === 'string') {
@@ -92,9 +103,7 @@ function extraerTexto(valor, profundidad = 0) {
     }
     return limpio;
   }
-  if (typeof valor === 'number' || typeof valor === 'boolean') {
-    return String(valor);
-  }
+  if (typeof valor === 'number' || typeof valor === 'boolean') return String(valor);
   if (Array.isArray(valor)) {
     for (const item of valor) {
       const encontrado = extraerTexto(item, profundidad + 1);
@@ -121,28 +130,19 @@ function extraerTexto(valor, profundidad = 0) {
   return '';
 }
 
-// Extrae imagen Base64 desde cualquier campo enviado por la APK o AutoResponder
 function extraerImagenBase64(valor, profundidad = 0) {
   if (!valor || profundidad > 4) return null;
-
   if (typeof valor === 'string') {
     const limpio = valor.trim();
     const matchDataUrl = limpio.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/s);
     if (matchDataUrl) {
-      return {
-        mimeType: matchDataUrl[1],
-        data: matchDataUrl[2].replace(/\s+/g, '')
-      };
+      return { mimeType: matchDataUrl[1], data: matchDataUrl[2].replace(/\s+/g, '') };
     }
     if (limpio.length > 500 && /^[A-Za-z0-9+/=\r\n]+$/.test(limpio)) {
-      return {
-        mimeType: 'image/jpeg',
-        data: limpio.replace(/\s+/g, '')
-      };
+      return { mimeType: 'image/jpeg', data: limpio.replace(/\s+/g, '') };
     }
     return null;
   }
-
   if (Array.isArray(valor)) {
     for (const item of valor) {
       const encontrada = extraerImagenBase64(item, profundidad + 1);
@@ -150,7 +150,6 @@ function extraerImagenBase64(valor, profundidad = 0) {
     }
     return null;
   }
-
   if (typeof valor === 'object') {
     const camposImagen = [
       'imagenBase64', 'imageBase64', 'image', 'imagen',
@@ -167,11 +166,9 @@ function extraerImagenBase64(valor, profundidad = 0) {
       if (encontrada) return encontrada;
     }
   }
-
   return null;
 }
 
-// Rotación de llaves OPENROUTER_API_KEY configuradas en Render
 function obtenerOpenRouterKeys() {
   const keys = [
     process.env.OPENROUTER_API_KEY,
@@ -182,7 +179,6 @@ function obtenerOpenRouterKeys() {
   return [...new Set(keys)];
 }
 
-// Llaves directas de Google Gemini API (GEMINI_API_KEY) configuradas en Render
 function obtenerGeminiApiKeys() {
   const keys = [
     process.env.GEMINI_API_KEY,
@@ -191,7 +187,6 @@ function obtenerGeminiApiKeys() {
   return [...new Set(keys)];
 }
 
-// Modelo Gemini principal (3.5 Flash) + respaldo compatible en v1beta
 const MODELO_GEMINI_FLASH = process.env.GEMINI_MODEL || 'gemini-3.5-flash';
 const MODELOS_GEMINI_FALLBACK = [
   MODELO_GEMINI_FLASH,
@@ -199,7 +194,6 @@ const MODELOS_GEMINI_FALLBACK = [
   'gemini-2.0-flash'
 ];
 
-// Modelos multimodales en OpenRouter con respaldo en cascada
 const MODELOS_OPENROUTER = [
   process.env.OPENROUTER_MODEL,
   `google/${MODELO_GEMINI_FLASH}`,
@@ -209,13 +203,13 @@ const MODELOS_OPENROUTER = [
 ].filter(Boolean);
 
 // =========================================================================
-// CANDADOS DE NEGOCIO: CORTE 80%, ANCLAJE A CAPTURA Y REGLA HOCKEY 1H
+// CANDADOS: RANGO 80%–85%, ANCLAJE A CAPTURA Y REGLA HOCKEY 1H
 // =========================================================================
-function validarCorteMinimo80(textoRespuesta) {
+function validarRango80a85(textoRespuesta) {
   if (!textoRespuesta || typeof textoRespuesta !== 'string') {
     return {
       aprobado: false,
-      texto: `⛔ Descartado por umbral (< ${CONFIG_ESTRATEGIA.umbralMinimoConfianza}%): sin jugadas válidas en Doble Oportunidad 12.`
+      texto: `⛔ PASE / SIN JUGADA APTA: sin respuesta válida en el rango ${CONFIG_ESTRATEGIA.rangoConfianzaMin}%–${CONFIG_ESTRATEGIA.rangoConfianzaMax}%.`
     };
   }
 
@@ -223,11 +217,14 @@ function validarCorteMinimo80(textoRespuesta) {
     .map(m => Number(m[1].replace(',', '.')))
     .filter(n => Number.isFinite(n) && n >= 0 && n <= 100);
 
-  const hayCandidatoValido = porcentajes.some(p => p >= CONFIG_ESTRATEGIA.umbralMinimoConfianza);
-  if (!hayCandidatoValido) {
+  const dentroDeRango = porcentajes.filter(
+    p => p >= CONFIG_ESTRATEGIA.rangoConfianzaMin && p <= CONFIG_ESTRATEGIA.rangoConfianzaMax
+  );
+
+  if (dentroDeRango.length === 0) {
     return {
       aprobado: false,
-      texto: `⛔ Descartado por filtro (< ${CONFIG_ESTRATEGIA.umbralMinimoConfianza}%): no hay asimetría suficiente para Doble Oportunidad 12 (riesgo alto de empate/partido trabado). No consultar ni entrar.`
+      texto: `⛔ PASE / FUERA DE RANGO (${CONFIG_ESTRATEGIA.rangoConfianzaMin}%–${CONFIG_ESTRATEGIA.rangoConfianzaMax}%): no hay jugadas confirmadas dentro de la banda exigida.\n\n${textoRespuesta}`
     };
   }
 
@@ -239,7 +236,7 @@ function validarAnclajeCaptura(textoRespuesta, textoUsuario = '') {
   const tokens = textoUsuario
     .toLowerCase()
     .split(/[^a-z0-9áéíóúñ]+/)
-    .filter(t => t.length >= 4);
+    .filter(t => t.length >= 4 && !['ver', 'imagen', 'adjunta', 'deporte', 'mercado'].includes(t));
   if (tokens.length === 0) return true;
   const lower = textoRespuesta.toLowerCase();
   return tokens.some(t => lower.includes(t));
@@ -267,8 +264,7 @@ function evaluarCandadoHockey(minutosParaInicio = null) {
   };
 }
 
-// Respaldo directo a la API oficial de Gemini
-async function consultarGeminiDirecto({ systemInstruction, promptTexto, imagenObj = null, temperature = 0.0, maxTokens = 2200 }) {
+async function consultarGeminiDirecto({ systemInstruction, promptTexto, imagenObj = null, temperature = 0.0, maxTokens = 2400 }) {
   const geminiKeys = obtenerGeminiApiKeys();
   if (geminiKeys.length === 0) return null;
 
@@ -292,222 +288,27 @@ async function consultarGeminiDirecto({ systemInstruction, promptTexto, imagenOb
           body: JSON.stringify({
             system_instruction: { parts: [{ text: systemInstruction }] },
             contents: [{ role: 'user', parts }],
-            generationConfig: {
-              temperature,
-              maxOutputTokens: maxTokens
-            }
+            generationConfig: { temperature, maxOutputTokens: maxTokens }
           })
         });
 
         const data = await response.json();
-        if (!response.ok) {
-          console.warn(`Gemini API directa (${modelo}) error ${response.status}:`, data?.error?.message || '');
-          continue;
-        }
+        if (!response.ok) continue;
 
         const texto = data?.candidates?.[0]?.content?.parts
           ?.map(p => p?.text || '')
           .join('\n')
           .trim();
-
         if (texto) return texto;
-      } catch (err) {
-        console.warn(`Error de red en Gemini API directa (${modelo}):`, err.message);
-      }
+      } catch (_) {}
     }
   }
-
   return null;
 }
 
-// =========================================================================
-// AGENTE AUTÓNOMO BWIN — TOP 3 MIXTO FÚTBOL/HOCKEY (12 | >=80% | 3H | 1H HOCKEY)
-// =========================================================================
-async function ejecutarAgenteDeportivoBwin({ textoUsuario = '', imagenObj = null, minutosHockey = null }) {
-  if (!imagenObj || !imagenObj.data) {
-    return {
-      aprobado: false,
-      texto: '📸 Envíame primero el **pantallazo de Bwin** con fútbol o hockey sobre hielo (ventana de hasta 3 horas antes del inicio) para filtrar el **Top 3 mixto en Doble Oportunidad 12 (mínimo 80%)**.'
-    };
-  }
-
+async function consultarOpenRouterCascada({ systemInstruction, promptTexto, imagenObj = null, temperature = 0.0, maxTokens = 2400, webSearch = false }) {
   const apiKeys = obtenerOpenRouterKeys();
-  const geminiKeys = obtenerGeminiApiKeys();
-
-  if (apiKeys.length === 0 && geminiKeys.length === 0) {
-    const err = new Error('Falta configurar OPENROUTER_API_KEY o GEMINI_API_KEY en las variables de entorno de Render.');
-    err.statusCode = 500;
-    throw err;
-  }
-
-  const ahora = new Date();
-  const limiteTresHoras = new Date(ahora.getTime() + CONFIG_ESTRATEGIA.ventanaPreviaHoras * 60 * 60 * 1000);
-  const alertaHockeyUnaHora = new Date(ahora.getTime() + CONFIG_ESTRATEGIA.hockeyReconsultaMinutos * 60 * 1000);
-
-  const fechaHoyColombia = ahora.toLocaleDateString('es-CO', {
-    timeZone: 'America/Bogota',
-    weekday: 'long',
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric'
-  });
-
-  const opcionesHora = {
-    timeZone: 'America/Bogota',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: true
-  };
-
-  const horaActualCol = ahora.toLocaleTimeString('es-CO', opcionesHora);
-  const limite3hCol = limiteTresHoras.toLocaleTimeString('es-CO', opcionesHora);
-  const corteHockey1hCol = alertaHockeyUnaHora.toLocaleTimeString('es-CO', opcionesHora);
-  const estadoHockey = evaluarCandadoHockey(minutosHockey);
-
-  const systemInstruction = `
-Eres un AGENTE AUTÓNOMO ESPECIALIZADO EXCLUSIVAMENTE EN **FÚTBOL** Y **HOCKEY SOBRE HIELO** (todas las ligas mundiales) para la parrilla de **Bwin**.
-
-PARÁMETROS OBLIGATORIOS DE BÚSQUEDA Y FILTRADO:
-- **Mercado único:** Doble Oportunidad **12** (gana local o visitante, sin empate en tiempo reglamentario).
-- **Salida máxima:** **Top 3 jugadas mixtas** (combinables libremente entre fútbol y hockey según convicción).
-- **Corte duro de confianza:** Mínimo **80%** (rango 80%–95%). Si ningún cruce alcanza 80%, NO recomiendes jugadas de relleno ni duelos parejos de media tabla.
-- **Asimetría extrema:** Prioriza archi-favoritos (portero, defensa, mediocampo y delantera sólidos) contra equipos en la parte baja o mala racha.
-- **Ventana horaria (Colombia):** Hora actual ${horaActualCol} (${fechaHoyColombia}). Prioriza partidos en juego o dentro de las **3 horas previas** al inicio (hasta ${limite3hCol}).
-- **Regla de oro del hockey:** Exige reconsultar **1 hora antes** del inicio (referencia ${corteHockey1hCol}) para confirmar porteros titulares y alineaciones. Estado actual: ${estadoHockey.nota}
-- **Anti-alucinación:** Usa SOLO equipos, ligas y cuotas legibles en la captura de Bwin. Si no se lee un dato, marca "NO LEGIBLE EN CAPTURA".
-
-FUENTES PRIORIZADAS PARA AUDITAR (cruzar mínimo ${CONFIG_ESTRATEGIA.minimoFuentesCruce} fuentes):
-- Fútbol: ${[...FUENTES_ESTADISTICAS.futbol.principal, ...FUENTES_ESTADISTICAS.futbol.avanzadas].join(', ')}.
-- Hockey NHL: ${FUENTES_ESTADISTICAS.hockey.nhl.join(', ')} | Porteros 1h: ${FUENTES_ESTADISTICAS.hockey.confirmacionPorteros1h.join(', ')}.
-- Hockey mundial: ${FUENTES_ESTADISTICAS.hockey.ligasMundiales.join(', ')}.
-`;
-
-  const promptUsuario =
-    textoUsuario.trim() ||
-    `Audita SOLO los partidos de fútbol y hockey sobre hielo visibles en esta captura de Bwin para hoy ${fechaHoyColombia} (${horaActualCol} a ${limite3hCol}). Entrega el Top 3 mixto en Doble Oportunidad 12 (>= 80%), con asimetría extrema y regla de hockey 1h antes.`;
-
-  const dataUrlImagen = `data:${imagenObj.mimeType || 'image/jpeg'};base64,${imagenObj.data}`;
-  const mensajes = [
-    { role: 'system', content: systemInstruction },
-    {
-      role: 'user',
-      content: [
-        { type: 'text', text: promptUsuario },
-        { type: 'image_url', image_url: { url: dataUrlImagen } }
-      ]
-    }
-  ];
-
-  let textoBruto = null;
-
-  // 1) Principal: Gemini API directa
-  textoBruto = await consultarGeminiDirecto({
-    systemInstruction,
-    promptTexto: promptUsuario,
-    imagenObj,
-    temperature: 0.0,
-    maxTokens: 2500
-  });
-
-  // 2) Alternativa: OpenRouter en cascada
-  if (!textoBruto) {
-    let ultimoError = null;
-    for (const apiKey of apiKeys) {
-      for (const modelo of [...new Set(MODELOS_OPENROUTER)]) {
-        try {
-          const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': `Bearer ${apiKey}`,
-              'HTTP-Referer': process.env.APP_URL || 'https://onrender.com',
-              'X-Title': 'Agente Bwin Futbol Hockey 12 Top3'
-            },
-            body: JSON.stringify({
-              model: modelo,
-              messages: mensajes,
-              temperature: 0.0,
-              max_tokens: 2500,
-              plugins: [{ id: 'web', max_results: 5 }]
-            })
-          });
-
-          const data = await response.json();
-          if (!response.ok) {
-            ultimoError = new Error(data?.error?.message || `Error OpenRouter HTTP ${response.status}`);
-            continue;
-          }
-
-          const msg = data?.choices?.[0]?.message;
-          const texto = typeof msg?.content === 'string'
-            ? msg.content.trim()
-            : Array.isArray(msg?.content)
-              ? msg.content.filter(p => p?.type === 'text').map(p => p.text).join('\n').trim()
-              : '';
-
-          if (texto) {
-            textoBruto = texto;
-            break;
-          }
-        } catch (err) {
-          ultimoError = err;
-        }
-      }
-      if (textoBruto) break;
-    }
-
-    if (!textoBruto) {
-      throw ultimoError || new Error('No se pudo procesar el pantallazo en Gemini API ni en OpenRouter.');
-    }
-  }
-
-  const validacion = validarCorteMinimo80(textoBruto);
-  const anclado = validarAnclajeCaptura(validacion.texto, textoUsuario);
-  const textoFinal = anclado
-    ? validacion.texto
-    : `⚠️ Alerta de anclaje: la respuesta no coincidió con los términos enviados. ${validacion.texto}`;
-
-  return {
-    aprobado: validacion.aprobado && anclado,
-    hockeyEstado: estadoHockey,
-    texto: textoFinal
-  };
-}
-
-// =========================================================================
-// REVISIÓN CON GEMINI AI — FÚTBOL / HOCKEY MUNDIAL + DOBLE OPORTUNIDAD 12
-// =========================================================================
-async function ejecutarRevisionGeminiAI({ modo = 'jugada', textoUsuario = '', imagenObj = null }) {
-  const apiKeys = obtenerOpenRouterKeys();
-  const geminiKeys = obtenerGeminiApiKeys();
-
-  if (apiKeys.length === 0 && geminiKeys.length === 0) {
-    const err = new Error('Falta configurar OPENROUTER_API_KEY o GEMINI_API_KEY en las variables de entorno de Render.');
-    err.statusCode = 500;
-    throw err;
-  }
-
-  const esEstadisticas = modo === 'estadisticas';
-  const fechaHoyColombia = obtenerFechaHoraColombia();
-
-  const systemInstruction = esEstadisticas
-    ? `Eres el analista de estadísticas con ${MODELO_GEMINI_FLASH} para fútbol y hockey mundial (Doble Oportunidad 12, >= 80%, ${fechaHoyColombia}). Cruza ${FUENTES_ESTADISTICAS.futbol.principal.join(', ')} y ${FUENTES_ESTADISTICAS.hockey.nhl.join(', ')} / ${FUENTES_ESTADISTICAS.hockey.confirmacionPorteros1h.join(', ')}. No inventes datos.`
-    : `Eres el revisor previo con ${MODELO_GEMINI_FLASH} para fútbol y hockey mundial (Doble Oportunidad 12, >= 80%, ${fechaHoyColombia}). Valida asimetría extrema, ventana de 3 horas y regla de hockey 1h antes.`;
-
-  const promptTexto =
-    textoUsuario.trim() ||
-    (esEstadisticas
-      ? 'Revisa estadísticas y asimetría para Doble Oportunidad 12 (>= 80%).'
-      : 'Revisa esta selección en Doble Oportunidad 12 antes del Top 3 mixto.');
-
-  const respuestaGemini = await consultarGeminiDirecto({
-    systemInstruction,
-    promptTexto,
-    imagenObj,
-    temperature: 0.1,
-    maxTokens: 1800
-  });
-  if (respuestaGemini) return respuestaGemini;
+  if (apiKeys.length === 0) return null;
 
   const contenidoUsuario = [{ type: 'text', text: promptTexto }];
   if (imagenObj && imagenObj.data) {
@@ -521,23 +322,26 @@ async function ejecutarRevisionGeminiAI({ modo = 'jugada', textoUsuario = '', im
   for (const apiKey of apiKeys) {
     for (const modelo of [...new Set(MODELOS_OPENROUTER)]) {
       try {
+        const body = {
+          model: modelo,
+          messages: [
+            { role: 'system', content: systemInstruction },
+            { role: 'user', content: contenidoUsuario }
+          ],
+          temperature,
+          max_tokens: maxTokens
+        };
+        if (webSearch) body.plugins = [{ id: 'web', max_results: 5 }];
+
         const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             'Authorization': `Bearer ${apiKey}`,
             'HTTP-Referer': process.env.APP_URL || 'https://onrender.com',
-            'X-Title': 'Revisor Gemini AI 12'
+            'X-Title': 'IA Pro Futbol y Hockey 12'
           },
-          body: JSON.stringify({
-            model: modelo,
-            messages: [
-              { role: 'system', content: systemInstruction },
-              { role: 'user', content: contenidoUsuario }
-            ],
-            temperature: 0.1,
-            max_tokens: 1800
-          })
+          body: JSON.stringify(body)
         });
 
         const data = await response.json();
@@ -559,8 +363,71 @@ async function ejecutarRevisionGeminiAI({ modo = 'jugada', textoUsuario = '', im
       }
     }
   }
+  throw ultimoError || new Error('No se obtuvo respuesta de OpenRouter.');
+}
 
-  throw ultimoError || new Error('No se pudo completar la revisión con Gemini AI.');
+// =========================================================================
+// AGENTE PRINCIPAL BWIN — PRONÓSTICO (SOPORTA TEXTO Y/O CAPTURA)
+// =========================================================================
+async function ejecutarAgenteDeportivoBwin({ textoUsuario = '', notas = '', imagenObj = null, minutosHockey = null }) {
+  const apiKeys = obtenerOpenRouterKeys();
+  const geminiKeys = obtenerGeminiApiKeys();
+  if (apiKeys.length === 0 && geminiKeys.length === 0) {
+    const err = new Error('Falta configurar OPENROUTER_API_KEY o GEMINI_API_KEY en Render.');
+    err.statusCode = 500;
+    throw err;
+  }
+
+  const ahora = new Date();
+  const horaColombia = obtenerFechaHoraColombia();
+  const estadoHockey = evaluarCandadoHockey(minutosHockey);
+
+  const systemInstruction = `
+${SYSTEM_PROMPT_HOCKEY_AUDITORIA}
+
+Contexto operativo (Colombia): ${horaColombia}.
+Mercado único: ${CONFIG_ESTRATEGIA.mercadoUnico} (Doble Oportunidad 12).
+Rango de confianza exigido: ${CONFIG_ESTRATEGIA.rangoConfianzaMin}%–${CONFIG_ESTRATEGIA.rangoConfianzaMax}%.
+Regla hockey: ${estadoHockey.nota}
+${imagenObj?.data ? 'Hay captura de Bwin adjunta: ancla la lectura estrictamente a lo visible.' : 'No hay captura adjunta: audita el cruce solicitado sin inventar cuotas ni marcadores.'}
+`.trim();
+
+  const promptUsuario = [
+    textoUsuario || 'Auditar cruce solicitado',
+    notas ? `Notas/Condición: ${notas}` : '',
+    'Entrega: 1) Verificación y faltantes ("NO VERIFICADO"), 2) Últimos 10 partidos + sin prórroga + tabla + bajas + porteros/defensas/delanteros + viajes + ánimo, 3) Selección en rango 80%–85% o PASE.'
+  ].filter(Boolean).join('\n');
+
+  let textoBruto = await consultarGeminiDirecto({
+    systemInstruction,
+    promptTexto: promptUsuario,
+    imagenObj,
+    temperature: 0.0,
+    maxTokens: 2500
+  });
+
+  if (!textoBruto) {
+    textoBruto = await consultarOpenRouterCascada({
+      systemInstruction,
+      promptTexto: promptUsuario,
+      imagenObj,
+      temperature: 0.0,
+      maxTokens: 2500,
+      webSearch: true
+    });
+  }
+
+  const validacion = validarRango80a85(textoBruto);
+  const anclado = imagenObj?.data ? validarAnclajeCaptura(validacion.texto, textoUsuario) : true;
+  const textoFinal = anclado
+    ? validacion.texto
+    : `⚠️ Alerta de anclaje: la respuesta no coincidió con los términos enviados.\n\n${validacion.texto}`;
+
+  return {
+    aprobado: validacion.aprobado && anclado,
+    hockeyEstado: estadoHockey,
+    texto: textoFinal
+  };
 }
 
 async function procesarPronostico(req, res) {
@@ -570,6 +437,7 @@ async function procesarPronostico(req, res) {
 
     const deporte = extraerTexto(body.deporte || query.deporte);
     const partido = extraerTexto(body.partido || body.evento || query.partido || query.evento);
+    const notas = extraerTexto(body.notas || query.notas);
     const minutosRaw = body.minutosParaInicio ?? body.minutosHockey ?? query.minutosHockey;
     const minutosHockey = minutosRaw !== undefined && minutosRaw !== null && minutosRaw !== ''
       ? Number(minutosRaw)
@@ -586,11 +454,11 @@ async function procesarPronostico(req, res) {
 
     let claveCache = null;
     if (imagenObj && imagenObj.data) {
-      const huellaImagen = `${imagenObj.data.length}_${imagenObj.data.slice(0, 80)}_${imagenObj.data.slice(-80)}`;
+      const huellaImagen = `${imagenObj.data.length}_${imagenObj.data.slice(0, 160)}_${imagenObj.data.slice(-160)}`;
       claveCache = JSON.stringify({
         estrategia: CONFIG_ESTRATEGIA,
         huellaImagen,
-        texto: `${deporte} ${partido} ${consulta}`.trim().toLowerCase()
+        texto: `${deporte} ${partido} ${notas} ${consulta}`.trim().toLowerCase()
       });
 
       const enCache = obtenerDeCache(claveCache);
@@ -612,6 +480,7 @@ async function procesarPronostico(req, res) {
 
     const resultado = await ejecutarAgenteDeportivoBwin({
       textoUsuario: `${deporte} ${partido} ${consulta}`.trim(),
+      notas,
       imagenObj,
       minutosHockey
     });
@@ -624,7 +493,7 @@ async function procesarPronostico(req, res) {
       ok: true,
       cached: false,
       aprobado: resultado.aprobado,
-      descartadoPorUmbral: !resultado.aprobado,
+      descartadoPorRango: !resultado.aprobado,
       hockeyEstado: resultado.hockeyEstado,
       config: CONFIG_ESTRATEGIA,
       proveedor: 'gemini+openrouter',
@@ -647,6 +516,73 @@ async function procesarPronostico(req, res) {
   }
 }
 
+// =========================================================================
+// ENDPOINT /api/top3-dia (3 MEJORES JUGADAS CON FILTRO 80%–85% Y CANDADOS)
+// =========================================================================
+app.post('/api/top3-dia', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const deporte = extraerTexto(body.deporte) || 'Hockey sobre Hielo';
+    const notas = extraerTexto(body.notas);
+    const consulta = extraerTexto(body.consulta);
+    const imagenObj = extraerImagenBase64(body);
+    const horaColombia = obtenerFechaHoraColombia();
+
+    const systemInstruction = `
+${SYSTEM_PROMPT_HOCKEY_AUDITORIA}
+
+Tarea: Evaluar candidatos del día en ${deporte} (priorizando NHL, DEL y National League Suiza) para el TOP 3 en mercado 12 (rango 80%–85%).
+Hora Colombia: ${horaColombia}.
+Si no hay 3 jugadas verificadas dentro de 80%–85%, NO rellenes: entrega solo las que cumplan o "PASE / SIN JUGADA APTA".
+`.trim();
+
+    const promptTexto = [
+      `Deporte: ${deporte}`,
+      consulta || 'Busca y filtra las 3 mejores jugadas del día en mercado 12 (80%–85%).',
+      notas ? `Notas: ${notas}` : ''
+    ].filter(Boolean).join('\n');
+
+    let textoBruto = await consultarGeminiDirecto({
+      systemInstruction,
+      promptTexto,
+      imagenObj,
+      temperature: 0.0,
+      maxTokens: 2400
+    });
+
+    if (!textoBruto) {
+      textoBruto = await consultarOpenRouterCascada({
+        systemInstruction,
+        promptTexto,
+        imagenObj,
+        temperature: 0.0,
+        maxTokens: 2400,
+        webSearch: true
+      });
+    }
+
+    const validacion = validarRango80a85(textoBruto);
+    return res.status(200).json({
+      ok: true,
+      aprobado: validacion.aprobado,
+      config: CONFIG_ESTRATEGIA,
+      horaColombia,
+      respuesta: validacion.texto,
+      text: validacion.texto
+    });
+  } catch (err) {
+    console.error('Error en /api/top3-dia:', err);
+    return res.status(500).json({
+      ok: false,
+      error: 'Error al buscar el Top 3 del día.',
+      detalle: err?.message || String(err)
+    });
+  }
+});
+
+// =========================================================================
+// ENDPOINT /api/gemini-revisar
+// =========================================================================
 app.post('/api/gemini-revisar', async (req, res) => {
   try {
     const body = req.body || {};
@@ -656,15 +592,45 @@ app.post('/api/gemini-revisar', async (req, res) => {
       body.consulta || body.mensaje || body.message || body.prompt || body.text || body.jugada
     );
     const imagenObj = extraerImagenBase64(body);
+    const horaColombia = obtenerFechaHoraColombia();
 
-    const revision = await ejecutarRevisionGeminiAI({ modo, textoUsuario: consulta, imagenObj });
+    const systemInstruction = `
+${SYSTEM_PROMPT_HOCKEY_AUDITORIA}
+Modo: ${modo}. Hora Colombia: ${horaColombia}. Modelo objetivo: ${MODELO_GEMINI_FLASH}.
+`.trim();
+
+    const promptTexto = consulta || (
+      modo === 'estadisticas'
+        ? 'Revisa estadísticas, 10 últimos partidos, sin prórroga, porteros y bajas para mercado 12 (80%–85%).'
+        : 'Revisa esta jugada en mercado 12 (80%–85%) y valida si pasa los candados.'
+    );
+
+    let revision = await consultarGeminiDirecto({
+      systemInstruction,
+      promptTexto,
+      imagenObj,
+      temperature: 0.1,
+      maxTokens: 1800
+    });
+
+    if (!revision) {
+      revision = await consultarOpenRouterCascada({
+        systemInstruction,
+        promptTexto,
+        imagenObj,
+        temperature: 0.1,
+        maxTokens: 1800,
+        webSearch: true
+      });
+    }
+
     return res.status(200).json({
       ok: true,
       modo,
       config: CONFIG_ESTRATEGIA,
       modelo: MODELO_GEMINI_FLASH,
       proveedor: 'gemini+openrouter',
-      horaColombia: obtenerFechaHoraColombia(),
+      horaColombia,
       respuesta: revision,
       text: revision,
       replies: [{ message: revision }]
@@ -680,10 +646,112 @@ app.post('/api/gemini-revisar', async (req, res) => {
   }
 });
 
+// =========================================================================
+// ENDPOINT /api/openrouter-revisar
+// =========================================================================
+app.post('/api/openrouter-revisar', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const consulta = extraerTexto(body.consulta || body.mensaje || body.prompt || body.text);
+    const imagenObj = extraerImagenBase64(body);
+    const horaColombia = obtenerFechaHoraColombia();
+
+    const systemInstruction = `
+${SYSTEM_PROMPT_HOCKEY_AUDITORIA}
+Revisión directa vía OpenRouter. Hora Colombia: ${horaColombia}.
+`.trim();
+
+    const promptTexto = consulta || 'Audita este cruce en mercado 12 bajo el filtro 80%–85%.';
+
+    const revision = await consultarOpenRouterCascada({
+      systemInstruction,
+      promptTexto,
+      imagenObj,
+      temperature: 0.1,
+      maxTokens: 1800,
+      webSearch: true
+    });
+
+    return res.status(200).json({
+      ok: true,
+      proveedor: 'openrouter',
+      config: CONFIG_ESTRATEGIA,
+      horaColombia,
+      respuesta: revision,
+      text: revision
+    });
+  } catch (err) {
+    console.error('Error en /api/openrouter-revisar:', err);
+    return res.status(500).json({
+      ok: false,
+      error: 'Error al ejecutar la revisión con OpenRouter.',
+      detalle: err?.message || String(err)
+    });
+  }
+});
+
+// =========================================================================
+// ENDPOINT /api/365scores-revisar
+// =========================================================================
+app.post('/api/365scores-revisar', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const consulta = extraerTexto(body.consulta || body.mensaje || body.prompt || body.text);
+    const imagenObj = extraerImagenBase64(body);
+    const horaColombia = obtenerFechaHoraColombia();
+
+    const systemInstruction = `
+${SYSTEM_PROMPT_HOCKEY_AUDITORIA}
+Cruce de referencia: 365Scores (rachas, bajas, porteros y estado anímico). Hora Colombia: ${horaColombia}.
+`.trim();
+
+    const promptTexto = consulta || 'Cruza este partido en 365Scores para mercado 12 (80%–85%).';
+
+    let revision = await consultarOpenRouterCascada({
+      systemInstruction,
+      promptTexto,
+      imagenObj,
+      temperature: 0.1,
+      maxTokens: 1800,
+      webSearch: true
+    }).catch(() => null);
+
+    if (!revision) {
+      revision = await consultarGeminiDirecto({
+        systemInstruction,
+        promptTexto,
+        imagenObj,
+        temperature: 0.1,
+        maxTokens: 1800
+      });
+    }
+
+    if (!revision) {
+      throw new Error('No se pudo completar el cruce con 365Scores.');
+    }
+
+    return res.status(200).json({
+      ok: true,
+      fuente: '365Scores',
+      config: CONFIG_ESTRATEGIA,
+      horaColombia,
+      respuesta: revision,
+      text: revision
+    });
+  } catch (err) {
+    console.error('Error en /api/365scores-revisar:', err);
+    return res.status(500).json({
+      ok: false,
+      error: 'Error al consultar 365Scores.',
+      detalle: err?.message || String(err)
+    });
+  }
+});
+
 app.get('/health', (req, res) => {
   return res.status(200).json({
     ok: true,
-    estado: 'Servidor Fútbol + Hockey Mundial activo (Bwin 12 | Top 3 Mixto | >=80% | 3H)',
+    estado: 'Servidor Fútbol + Hockey Mundial activo (Bwin 12 | Top 3 Mixto | 80-85% | 3H)',
     config: CONFIG_ESTRATEGIA,
     fuentes: FUENTES_ESTADISTICAS,
     proveedor: 'gemini+openrouter',
@@ -716,9 +784,10 @@ app.get('/', (req, res) => {
   const indexInRoot = path.join(__dirname, 'index.html');
   if (fs.existsSync(indexInPublic)) return res.sendFile(indexInPublic);
   if (fs.existsSync(indexInRoot)) return res.sendFile(indexInRoot);
-  return res.status(200).send('Servidor Fútbol + Hockey Mundial activo (Bwin 12 | Top 3 Mixto | >=80%).');
+  return res.status(200).send('Servidor Fútbol + Hockey Mundial activo (Bwin 12 | Top 3 Mixto | 80-85%).');
 });
 
+app.post('/api/pronostico', procesarPronostico);
 app.post(/.*/, procesarPronostico);
 
 app.get(/^\/api\/.*/, (req, res) => {
@@ -731,7 +800,7 @@ app.use((req, res) => {
   const indexInRoot = path.join(__dirname, 'index.html');
   if (fs.existsSync(indexInPublic)) return res.sendFile(indexInPublic);
   if (fs.existsSync(indexInRoot)) return res.sendFile(indexInRoot);
-  return res.status(200).send('Servidor Fútbol + Hockey Mundial activo (Bwin 12 | Top 3 Mixto | >=80%).');
+  return res.status(200).send('Servidor Fútbol + Hockey Mundial activo (Bwin 12 | Top 3 Mixto | 80-85%).');
 });
 
 app.listen(PORT, () => {
@@ -746,8 +815,6 @@ app.listen(PORT, () => {
         totalLatidos += 1;
         ultimoLatido = obtenerFechaHoraColombia();
       }
-    } catch (_) {
-      // Ignora errores transitorios durante el arranque
-    }
+    } catch (_) {}
   }, INTERVALO_LATIDO_MS);
 });
