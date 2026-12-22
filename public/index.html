@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>IA Pro Fútbol y Hockey - Solo 12</title>
+    <title>IA Pro Hockey y Dardos - 12 / 180s / Checkout</title>
     <style>
         * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
         body { background: #0f172a; color: #f8fafc; padding: 16px; }
@@ -22,6 +22,12 @@
             border: 1px solid #0284c7; background: #0f2942;
             color: #7dd3fc; font-weight: 700; font-size: 0.95rem;
         }
+        .darts-box {
+            display: none; padding: 12px; border-radius: 10px;
+            border: 1px solid #475569; background: #132238; margin-bottom: 14px;
+        }
+        .darts-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
+        .darts-note { font-size: 0.8rem; color: #93c5fd; margin-top: 8px; }
         .upload-box {
             border: 2px dashed #38bdf8; border-radius: 10px; padding: 14px;
             text-align: center; background: #1e293b; cursor: pointer;
@@ -65,26 +71,45 @@
 </head>
 <body>
     <div class="container">
-        <h1>IA Pro Fútbol y Hockey</h1>
-        <p class="subtitle">Análisis mundial · Mercado único: Solo 12 · Filtro mínimo 80%</p>
+        <h1>IA Pro Hockey y Dardos</h1>
+        <p class="subtitle">Análisis mundial · Hockey: Solo 12 · Dardos: Checkout más alto y 180s</p>
 
         <div class="form-group">
             <label for="deporte">1. Selecciona el Deporte</label>
-            <select id="deporte">
-                <option value="Fútbol">Fútbol</option>
+            <select id="deporte" onchange="actualizarModoDeporte()">
                 <option value="Hockey sobre Hielo">Hockey sobre Hielo</option>
+                <option value="Dardos">Dardos</option>
             </select>
         </div>
 
-        <div class="form-group">
+        <div class="form-group" id="hockey-mercado-box">
             <label>2. Mercado</label>
             <div class="locked-pill">Solo 12 (Gana Local o Visitante — sin empate)</div>
             <input type="hidden" id="mercado" value="12">
         </div>
 
+        <div id="dardos-controls" class="darts-box">
+            <label for="mercado-dardos">2. Mercado de Dardos</label>
+            <select id="mercado-dardos">
+                <option value="Checkout más alto">Checkout más alto (techo 170)</option>
+                <option value="180s">180s (total / jugador / por leg)</option>
+            </select>
+            <div class="darts-grid">
+                <div>
+                    <label for="umbral-dardos">Umbral o Cierre</label>
+                    <input type="text" id="umbral-dardos" placeholder="Ej. 170 o 5.5 180s">
+                </div>
+                <div>
+                    <label for="no-ocurrencia">% Est. NO ocurre</label>
+                    <input type="text" id="no-ocurrencia" placeholder="Ej. 88% NO 170">
+                </div>
+            </div>
+            <p class="darts-note">Valida regla de empate/nulo o dead heat en la casa antes de cerrar combinada.</p>
+        </div>
+
         <div class="form-group">
-            <label for="partido">3. Partido o Equipos</label>
-            <input type="text" id="partido" placeholder="Ej. Calgary Flames vs Dallas Stars / Maple Leafs vs Bruins">
+            <label for="partido">3. Partido, Cruce o Jugadores</label>
+            <input type="text" id="partido" placeholder="Ej. Maple Leafs vs Bruins / Littler vs Humphries">
         </div>
 
         <div class="form-group">
@@ -102,31 +127,31 @@
 
         <div class="form-group">
             <label for="notas">5. Notas o Condición (Opcional)</label>
-            <input type="text" id="notas" placeholder="Ej. Validar porteros titulares, bajas o regla RT/OT">
+            <input type="text" id="notas" placeholder="Ej. Porteros, bajas y viajes (NHL) / legs, promedios y 170 (Dardos)">
         </div>
 
         <button class="btn-primary" id="btn-consultar" type="button" onclick="generarPronostico()">
-            Analizar y Sacar Mejor Jugada (12)
+            Analizar y Sacar Mejor Jugada
         </button>
         <div id="resultado" class="panel"></div>
 
         <button class="btn-top3" id="btn-top3" type="button" onclick="cargarTop3Dia()">
-            3 Mejores Jugadas del Día (Solo 12)
+            3 Mejores Jugadas del Día
         </button>
         <div id="panel-top3" class="panel"></div>
 
         <button class="btn-gemini" id="btn-gemini-jugada" type="button" onclick="revisarConGemini('jugada')">
-            Consultar con IA de Gemini esta jugada (Solo 12)
+            Consultar con IA de Gemini esta jugada
         </button>
         <div id="panel-gemini-jugada" class="panel panel-gemini"></div>
 
         <button class="btn-openrouter" id="btn-openrouter" type="button" onclick="revisarConOpenRouter()">
-            Consultar con OpenRouter (Solo 12)
+            Consultar con OpenRouter
         </button>
         <div id="panel-openrouter" class="panel"></div>
 
         <button class="btn-365" id="btn-365" type="button" onclick="revisarEn365Scores()">
-            Analizar jugada en 365Scores (Solo 12)
+            Cruzar estadísticas (365Scores / DartScores)
         </button>
         <div id="panel-365" class="panel"></div>
 
@@ -157,6 +182,16 @@
         let turnoActual = 0;
         let controladorActivo = null;
 
+        function actualizarModoDeporte() {
+            const deporte = document.getElementById('deporte').value;
+            const esDardos = deporte === 'Dardos';
+            document.getElementById('dardos-controls').style.display = esDardos ? 'block' : 'none';
+            document.getElementById('hockey-mercado-box').style.display = esDardos ? 'none' : 'block';
+            document.getElementById('mercado').value = esDardos
+                ? document.getElementById('mercado-dardos').value
+                : MERCADO_FIJO;
+        }
+
         function iniciarNuevoTurno(excluirPanelId = null) {
             if (controladorActivo) {
                 controladorActivo.abort();
@@ -181,11 +216,20 @@
         }
 
         function obtenerContextoFormulario() {
+            const deporte = document.getElementById('deporte').value;
+            const esDardos = deporte === 'Dardos';
+            const mercadoDardos = document.getElementById('mercado-dardos').value;
+            const umbralDardos = document.getElementById('umbral-dardos').value.trim();
+            const noOcurrenciaPct = document.getElementById('no-ocurrencia').value.trim();
+
             return {
-                deporte: document.getElementById('deporte').value,
+                deporte,
                 partido: document.getElementById('partido').value.trim(),
                 notas: document.getElementById('notas').value.trim(),
-                mercado: MERCADO_FIJO,
+                mercado: esDardos ? mercadoDardos : MERCADO_FIJO,
+                mercadoDardos: esDardos ? mercadoDardos : null,
+                umbralDardos: esDardos ? umbralDardos : null,
+                noOcurrenciaPct: esDardos ? noOcurrenciaPct : null,
                 umbralMinimo: UMBRAL_MINIMO,
                 zonaHoraria: 'America/Bogota'
             };
@@ -256,7 +300,7 @@
         async function generarPronostico() {
             const ctx = obtenerContextoFormulario();
             if (!ctx.partido && !imagenBase64) {
-                alert('Escribe el partido/equipos o sube un pantallazo para analizar.');
+                alert('Escribe el partido, cruce o jugadores, o sube un pantallazo para analizar.');
                 return;
             }
 
@@ -264,7 +308,7 @@
             const btn = document.getElementById('btn-consultar');
             btn.disabled = true;
             btn.innerText = 'Analizando estadísticas...';
-            mostrarPanel('resultado', 'Evaluando partidos para mercado Solo 12 (mínimo 80%)...');
+            mostrarPanel('resultado', `Evaluando ${ctx.deporte} (${ctx.mercado})...`);
 
             try {
                 const texto = await postJSON('/api/pronostico', {
@@ -283,7 +327,7 @@
             } finally {
                 if (turno === turnoActual) {
                     btn.disabled = false;
-                    btn.innerText = 'Analizar y Sacar Mejor Jugada (12)';
+                    btn.innerText = 'Analizar y Sacar Mejor Jugada';
                 }
             }
         }
@@ -294,19 +338,16 @@
             const btn = document.getElementById('btn-top3');
             btn.disabled = true;
             btn.innerText = 'Buscando Top 3 del día...';
-            mostrarPanel(
-                'panel-top3',
-                'Buscando y filtrando las 3 mejores jugadas del día (Solo 12, >= 80%, bajas, porteros y estado anímico)...'
-            );
+            mostrarPanel('panel-top3', `Buscando Top 3 para ${ctx.deporte} (${ctx.mercado})...`);
 
             const criteriosTop3 = {
                 cantidad: 3,
-                mercado: MERCADO_FIJO,
+                mercado: ctx.mercado,
                 umbralMinimo: UMBRAL_MINIMO,
                 zonaHoraria: 'America/Bogota',
                 casaPrioritaria: 'Bwin',
-                enfoque: 'equipos',
-                exigirBajasYPorteros: true,
+                enfoque: ctx.deporte === 'Dardos' ? 'jugadores_y_legs' : 'equipos',
+                exigirBajasYPorteros: ctx.deporte !== 'Dardos',
                 exigirEstadoAnimico: true,
                 exigirRachaYFatiga: true,
                 sinRelleno: true
@@ -314,11 +355,13 @@
 
             const instruccionTop3 = [
                 `Deporte: ${ctx.deporte}`,
-                `Mercado único: ${MERCADO_FIJO}`,
+                `Mercado: ${ctx.mercado}`,
+                ctx.umbralDardos ? `Umbral dardos: ${ctx.umbralDardos}` : '',
+                ctx.noOcurrenciaPct ? `NO ocurrencia: ${ctx.noOcurrenciaPct}` : '',
                 `Asimetría mínima: ${UMBRAL_MINIMO}%`,
-                'Validar bajas, lesiones y porteros titulares (en hockey)',
-                'Validar estado anímico, racha reciente y fatiga/viajes',
-                'No rellenar si no hay 3 jugadas que cumplan',
+                ctx.deporte === 'Dardos'
+                    ? 'Evaluar 180s por leg, checkout más alto (tope 170) y regla de empate/nulo'
+                    : 'Validar bajas, lesiones, porteros titulares, racha y fatiga/viajes',
                 ctx.notas ? `Notas extra: ${ctx.notas}` : ''
             ].filter(Boolean).join(' | ');
 
@@ -338,7 +381,7 @@
             } finally {
                 if (turno === turnoActual) {
                     btn.disabled = false;
-                    btn.innerText = '3 Mejores Jugadas del Día (Solo 12)';
+                    btn.innerText = '3 Mejores Jugadas del Día';
                 }
             }
         }
@@ -359,13 +402,15 @@
             btn.disabled = true;
             mostrarPanel(panelId, esEstadisticas
                 ? 'Consultando estadísticas con Gemini AI...'
-                : 'Consultando con IA de Gemini esta jugada (Solo 12)...');
+                : `Consultando con IA de Gemini (${ctx.mercado})...`);
 
             const consultaArmada = [
                 `Deporte: ${ctx.deporte}`,
-                `Mercado: ${MERCADO_FIJO}`,
+                `Mercado: ${ctx.mercado}`,
+                ctx.umbralDardos ? `Umbral: ${ctx.umbralDardos}` : '',
+                ctx.noOcurrenciaPct ? `NO ocurrencia: ${ctx.noOcurrenciaPct}` : '',
                 `Filtro mínimo: ${UMBRAL_MINIMO}%`,
-                ctx.partido ? `Partido/Equipos: ${ctx.partido}` : '',
+                ctx.partido ? `Partido/Jugadores: ${ctx.partido}` : '',
                 ctx.notas ? `Notas: ${ctx.notas}` : ''
             ].filter(Boolean).join(' | ');
 
@@ -397,13 +442,15 @@
             const { turno, signal } = iniciarNuevoTurno();
             const btn = document.getElementById('btn-openrouter');
             btn.disabled = true;
-            mostrarPanel('panel-openrouter', 'Consultando con OpenRouter (Solo 12)...');
+            mostrarPanel('panel-openrouter', `Consultando con OpenRouter (${ctx.mercado})...`);
 
             const consultaArmada = [
                 `Deporte: ${ctx.deporte}`,
-                `Mercado: ${MERCADO_FIJO}`,
+                `Mercado: ${ctx.mercado}`,
+                ctx.umbralDardos ? `Umbral: ${ctx.umbralDardos}` : '',
+                ctx.noOcurrenciaPct ? `NO ocurrencia: ${ctx.noOcurrenciaPct}` : '',
                 `Filtro mínimo: ${UMBRAL_MINIMO}%`,
-                ctx.partido ? `Partido/Equipos: ${ctx.partido}` : '',
+                ctx.partido ? `Partido/Jugadores: ${ctx.partido}` : '',
                 ctx.notas ? `Notas: ${ctx.notas}` : ''
             ].filter(Boolean).join(' | ');
 
@@ -427,31 +474,31 @@
         async function revisarEn365Scores() {
             const ctx = obtenerContextoFormulario();
             if (!ctx.partido && !imagenBase64 && !ctx.notas) {
-                alert('Escribe el partido, notas o sube un pantallazo para revisar en 365Scores.');
+                alert('Escribe el partido, notas o sube un pantallazo para revisar.');
                 return;
             }
 
             const { turno, signal } = iniciarNuevoTurno();
             const btn = document.getElementById('btn-365');
             btn.disabled = true;
-            mostrarPanel(
-                'panel-365',
-                'Cruzando jugada con 365Scores (rachas, bajas, porteros y estado anímico)...'
-            );
+            const fuente = ctx.deporte === 'Dardos' ? 'DartScores / 180iQ' : '365Scores';
+            mostrarPanel('panel-365', `Cruzando jugada con ${fuente}...`);
 
             const consulta365 = [
-                'Fuente de cruce: 365Scores',
+                `Fuente de cruce: ${fuente}`,
                 `Deporte: ${ctx.deporte}`,
-                `Mercado: ${MERCADO_FIJO}`,
+                `Mercado: ${ctx.mercado}`,
+                ctx.umbralDardos ? `Umbral: ${ctx.umbralDardos}` : '',
+                ctx.noOcurrenciaPct ? `NO ocurrencia: ${ctx.noOcurrenciaPct}` : '',
                 `Filtro mínimo: ${UMBRAL_MINIMO}%`,
-                ctx.partido ? `Partido/Equipos: ${ctx.partido}` : '',
+                ctx.partido ? `Partido/Jugadores: ${ctx.partido}` : '',
                 ctx.notas ? `Notas: ${ctx.notas}` : ''
             ].filter(Boolean).join(' | ');
 
             try {
                 const texto = await postJSON('/api/365scores-revisar', {
                     ...ctx,
-                    fuente: '365Scores',
+                    fuente,
                     consulta: consulta365,
                     imagen: imagenBase64
                 }, signal);
@@ -460,11 +507,13 @@
                 mostrarPanel('panel-365', texto);
             } catch (err) {
                 if (err.name === 'AbortError' || turno !== turnoActual) return;
-                mostrarPanel('panel-365', 'Error al consultar 365Scores: ' + err.message);
+                mostrarPanel('panel-365', 'Error al consultar: ' + err.message);
             } finally {
                 if (turno === turnoActual) btn.disabled = false;
             }
         }
+
+        actualizarModoDeporte();
     </script>
 </body>
 </html>
