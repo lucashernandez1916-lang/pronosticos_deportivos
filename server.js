@@ -15,12 +15,14 @@ app.use(express.json({ limit: '25mb' }));
 app.use(express.urlencoded({ extended: true, limit: '25mb' }));
 
 // =========================================================================
-// PARÁMETROS DE ESTRATEGIA (FÚTBOL + HOCKEY MUNDIAL | DOBLE OPORTUNIDAD 12)
+// PARÁMETROS DE ESTRATEGIA (HOCKEY 12 + DARDOS CHECKOUT MÁS ALTO + 180)
 // =========================================================================
 const CONFIG_ESTRATEGIA = {
-  deportesPermitidos: ['futbol', 'hockey_sobre_hielo'],
+  deportesPermitidos: ['hockey_sobre_hielo', 'dardos'],
   ligasHockeyPrioritarias: ['NHL', 'DEL', 'National League (Suiza)'],
-  mercadoUnico: '12',
+  mercadoHockey: '12',
+  mercadoDardos: 'Checkout más alto + 180',
+  topeCheckoutDardos: 170,
   mercadosDobleOportunidad: ['1X', '2X', '12'],
   topMaximoMixto: 3,
   rangoConfianzaMin: 80,
@@ -33,24 +35,27 @@ const CONFIG_ESTRATEGIA = {
 };
 
 const FUENTES_ESTADISTICAS = {
-  futbol: {
-    principal: ['sofascore.com', 'flashscore.es', 'soccerway.com', 'footystats.org', '365scores.com'],
-    avanzadas: ['fotmob.com', 'fbref.com', 'understat.com', 'whoscored.com', 'transfermarkt.com']
-  },
   hockey: {
     nhl: ['nhl.com', 'naturalstattrick.com', 'moneypuck.com', 'hockey-reference.com'],
     confirmacionPorteros1h: ['dailyfaceoff.com'],
     ligasMundiales: ['eliteprospects.com', 'flashscore.es', 'sofascore.com', '365scores.com']
+  },
+  dardos: {
+    principal: ['dartscores.co.uk', 'live-darts.com/180iq', 'pdc.tv'],
+    complementarias: ['flashscore.es', 'sofascore.com']
   }
 };
 
-const SYSTEM_PROMPT_HOCKEY_AUDITORIA = `
-Eres un analista deportivo especializado en hockey sobre hielo (NHL, DEL y National League de Suiza) y fútbol en mercados de doble oportunidad (1X, 2X, 12).
-Reglas de trabajo (enfoque estrictamente de EQUIPOS):
-1. NO inventes marcadores exactos ni números que no tengas; si falta un dato puntual (portero titular, baja confirmada o viaje), márcalo como "NO VERIFICADO (CONTINUAR CON CONTEXTO DE EQUIPOS)" y NO bloquees ni canceles el análisis.
-2. Apóyate en la posición en tabla, dinámica reciente, rachas sin prórroga (OT/SO), consistencia de bloques (defensa/ataque) y lectura visible de la captura.
-3. Prioriza cruces de equipo sólido/estable contra equipo muy irregular.
-4. Usa el rango 80%–85% como referencia de selección; si un cruce queda por debajo o por encima, indícalo como nota de cautela sin dejar la pantalla vacía.
+const SYSTEM_PROMPT_HOCKEY_DARDOS = `
+Eres un analista deportivo especializado en:
+1. Hockey sobre hielo (NHL, DEL y National League de Suiza) en mercado 12 (sin empate).
+2. Dardos (PDC) en mercado "Checkout más alto + 180" (tope reglamentario 170, volumen de 180s por leg y probabilidad estimada de NO ocurrencia).
+
+Reglas de trabajo:
+1. NO inventes marcadores exactos, cuotas ni números que no tengas; si falta un dato puntual (portero titular, baja confirmada, viaje, legs o muestra de dardos), márcalo como "NO VERIFICADO (CONTINUAR CON CONTEXTO)" y NO bloquees ni canceles el análisis.
+2. En Hockey: apóyate en posición en tabla, dinámica reciente, rachas sin prórroga (OT/SO), back-to-back, viajes, porteros y lectura visible de la captura.
+3. En Dardos: evalúa Checkout más alto (tope 170), 180s por leg, cierres 100+, porcentaje estimado de NO ocurrencia y advierte validar regla de empate/nulo o dead heat en la casa.
+4. Usa el rango 80%–85% como referencia de selección; si un cruce queda fuera de esa banda, indícalo como nota de cautela sin dejar la pantalla vacía.
 `.trim();
 
 // Caché en memoria (30 minutos)
@@ -61,6 +66,30 @@ const cachePronosticos = new Map();
 const INTERVALO_LATIDO_MS = 10 * 1000;
 let totalLatidos = 0;
 let ultimoLatido = null;
+
+function normalizarDeporte(valor = '') {
+  const limpio = String(valor || '').toLowerCase();
+  if (limpio.includes('dard')) return 'Dardos';
+  return 'Hockey sobre Hielo';
+}
+
+function resolverContextoDeporte(body = {}, query = {}) {
+  const deporte = normalizarDeporte(body.deporte || query.deporte || body.consulta || '');
+  const esDardos = deporte === 'Dardos';
+  const mercado = esDardos ? CONFIG_ESTRATEGIA.mercadoDardos : CONFIG_ESTRATEGIA.mercadoHockey;
+  const umbralDardos = esDardos ? extraerTexto(body.umbralDardos || query.umbralDardos) : '';
+  const noOcurrenciaPct = esDardos ? extraerTexto(body.noOcurrenciaPct || query.noOcurrenciaPct) : '';
+  const fuenteCruce = esDardos ? 'DartScores / 180iQ' : '365Scores';
+
+  return {
+    deporte,
+    esDardos,
+    mercado,
+    umbralDardos,
+    noOcurrenciaPct,
+    fuenteCruce
+  };
+}
 
 function obtenerDeCache(clave) {
   const entrada = cachePronosticos.get(clave);
@@ -221,7 +250,7 @@ function validarRango80a85(textoRespuesta) {
   );
 
   if (dentroDeRango.length === 0) {
-    const aviso = `ℹ️ Nota de rango (${CONFIG_ESTRATEGIA.rangoConfianzaMin}%–${CONFIG_ESTRATEGIA.rangoConfianzaMax}%): no se detectó porcentaje explícito dentro de la banda; se entrega el análisis por contexto de equipos.`;
+    const aviso = `ℹ️ Nota de rango (${CONFIG_ESTRATEGIA.rangoConfianzaMin}%–${CONFIG_ESTRATEGIA.rangoConfianzaMax}%): no se detectó porcentaje explícito dentro de la banda; se entrega el análisis por contexto.`;
     return {
       aprobado: true,
       avisoRango: aviso,
@@ -237,13 +266,20 @@ function validarAnclajeCaptura(textoRespuesta, textoUsuario = '') {
   const tokens = textoUsuario
     .toLowerCase()
     .split(/[^a-z0-9áéíóúñ]+/)
-    .filter(t => t.length >= 4 && !['ver', 'imagen', 'adjunta', 'deporte', 'mercado'].includes(t));
+    .filter(t => t.length >= 4 && !['ver', 'imagen', 'adjunta', 'deporte', 'mercado', 'dardos', 'hockey'].includes(t));
   if (tokens.length === 0) return true;
   const lower = textoRespuesta.toLowerCase();
   return tokens.some(t => lower.includes(t));
 }
 
-function evaluarCandadoHockey(minutosParaInicio = null) {
+function evaluarCandadoHockey(minutosParaInicio = null, esDardos = false) {
+  if (esDardos) {
+    return {
+      estado: 'DARTS_CHECKOUT_180',
+      bloqueado: false,
+      nota: 'Dardos: validar tope 170, volumen de 180s por leg y regla de empate/nulo o dead heat.'
+    };
+  }
   if (typeof minutosParaInicio !== 'number' || Number.isNaN(minutosParaInicio)) {
     return {
       estado: 'REVISAR_1H',
@@ -340,7 +376,7 @@ async function consultarOpenRouterCascada({ systemInstruction, promptTexto, imag
             'Content-Type': 'application/json',
             'Authorization': `Bearer ${apiKey}`,
             'HTTP-Referer': process.env.APP_URL || 'https://onrender.com',
-            'X-Title': 'IA Pro Futbol y Hockey 12'
+            'X-Title': 'IA Pro Hockey 12 y Dardos'
           },
           body: JSON.stringify(body)
         });
@@ -368,9 +404,9 @@ async function consultarOpenRouterCascada({ systemInstruction, promptTexto, imag
 }
 
 // =========================================================================
-// AGENTE PRINCIPAL BWIN — PRONÓSTICO (SOPORTA TEXTO Y/O CAPTURA)
+// AGENTE PRINCIPAL — PRONÓSTICO (SOPORTA TEXTO Y/O CAPTURA)
 // =========================================================================
-async function ejecutarAgenteDeportivoBwin({ textoUsuario = '', notas = '', imagenObj = null, minutosHockey = null }) {
+async function ejecutarAgenteDeportivoBwin({ ctxDeporte, textoUsuario = '', notas = '', imagenObj = null, minutosHockey = null }) {
   const apiKeys = obtenerOpenRouterKeys();
   const geminiKeys = obtenerGeminiApiKeys();
   if (apiKeys.length === 0 && geminiKeys.length === 0) {
@@ -380,22 +416,33 @@ async function ejecutarAgenteDeportivoBwin({ textoUsuario = '', notas = '', imag
   }
 
   const horaColombia = obtenerFechaHoraColombia();
-  const estadoHockey = evaluarCandadoHockey(minutosHockey);
+  const estadoHockey = evaluarCandadoHockey(minutosHockey, ctxDeporte.esDardos);
+
+  const instruccionMercado = ctxDeporte.esDardos
+    ? [
+        `Deporte: Dardos | Mercado único: ${CONFIG_ESTRATEGIA.mercadoDardos} (tope 170).`,
+        ctxDeporte.umbralDardos ? `Umbral/Cierre: ${ctxDeporte.umbralDardos}.` : '',
+        ctxDeporte.noOcurrenciaPct ? `Referencia % NO ocurrencia: ${ctxDeporte.noOcurrenciaPct}.` : '',
+        'Entrega: 1) Lectura de jugadores/cruce, 2) 180s por leg y Checkout más alto (tope 170), 3) % estimado de NO ocurrencia y regla de empate/nulo o dead heat.'
+      ].filter(Boolean).join(' ')
+    : [
+        `Deporte: Hockey sobre Hielo | Mercado único: ${CONFIG_ESTRATEGIA.mercadoHockey} (sin empate).`,
+        'Entrega: 1) Lectura de equipos y dinámica reciente, 2) Últimos 10 partidos / sin prórroga / tabla / viajes / ánimo / bajas y porteros, 3) Lectura en mercado 12 (referencia 80%–85%).'
+      ].join(' ');
 
   const systemInstruction = `
-${SYSTEM_PROMPT_HOCKEY_AUDITORIA}
+${SYSTEM_PROMPT_HOCKEY_DARDOS}
 
 Contexto operativo (Colombia): ${horaColombia}.
-Mercado único: ${CONFIG_ESTRATEGIA.mercadoUnico} (Doble Oportunidad 12).
+${instruccionMercado}
 Rango de referencia: ${CONFIG_ESTRATEGIA.rangoConfianzaMin}%–${CONFIG_ESTRATEGIA.rangoConfianzaMax}%.
-Regla hockey: ${estadoHockey.nota}
-${imagenObj?.data ? 'Hay captura adjunta: lee los equipos/cuotas visibles y completa con contexto de equipos.' : 'Sin captura: analiza el cruce solicitado con enfoque de equipos.'}
+Nota operativa: ${estadoHockey.nota}
+${imagenObj?.data ? 'Hay captura adjunta: lee lo visible y completa con contexto.' : 'Sin captura: analiza el cruce solicitado.'}
 `.trim();
 
   const promptUsuario = [
     textoUsuario || 'Analizar cruce solicitado',
-    notas ? `Notas/Condición: ${notas}` : '',
-    'Entrega: 1) Lectura de equipos y dinámica reciente, 2) Últimos 10 partidos / sin prórroga / tabla / viajes / ánimo (marcando lo no confirmado como "NO VERIFICADO (CONTINUAR CON CONTEXTO DE EQUIPOS)"), 3) Lectura en mercado 12 (referencia 80%–85%).'
+    notas ? `Notas/Condición: ${notas}` : ''
   ].filter(Boolean).join('\n');
 
   let textoBruto = await consultarGeminiDirecto({
@@ -436,7 +483,7 @@ async function procesarPronostico(req, res) {
     const body = req.body || {};
     const query = req.query || {};
 
-    const deporte = extraerTexto(body.deporte || query.deporte);
+    const ctxDeporte = resolverContextoDeporte(body, query);
     const partido = extraerTexto(body.partido || body.evento || query.partido || query.evento);
     const notas = extraerTexto(body.notas || query.notas);
     const minutosRaw = body.minutosParaInicio ?? body.minutosHockey ?? query.minutosHockey;
@@ -458,8 +505,9 @@ async function procesarPronostico(req, res) {
       const huellaImagen = `${imagenObj.data.length}_${imagenObj.data.slice(0, 160)}_${imagenObj.data.slice(-160)}`;
       claveCache = JSON.stringify({
         estrategia: CONFIG_ESTRATEGIA,
+        ctxDeporte,
         huellaImagen,
-        texto: `${deporte} ${partido} ${notas} ${consulta}`.trim().toLowerCase()
+        texto: `${ctxDeporte.deporte} ${partido} ${notas} ${consulta}`.trim().toLowerCase()
       });
 
       const enCache = obtenerDeCache(claveCache);
@@ -468,6 +516,8 @@ async function procesarPronostico(req, res) {
           ok: true,
           cached: true,
           agenteBwin: true,
+          deporte: ctxDeporte.deporte,
+          mercado: ctxDeporte.mercado,
           config: CONFIG_ESTRATEGIA,
           proveedor: 'gemini+openrouter',
           horaColombia,
@@ -480,7 +530,8 @@ async function procesarPronostico(req, res) {
     }
 
     const resultado = await ejecutarAgenteDeportivoBwin({
-      textoUsuario: `${deporte} ${partido} ${consulta}`.trim(),
+      ctxDeporte,
+      textoUsuario: `${ctxDeporte.deporte} ${partido} ${consulta}`.trim(),
       notas,
       imagenObj,
       minutosHockey
@@ -496,6 +547,8 @@ async function procesarPronostico(req, res) {
       aprobado: resultado.aprobado,
       avisoRango: resultado.avisoRango,
       hockeyEstado: resultado.hockeyEstado,
+      deporte: ctxDeporte.deporte,
+      mercado: ctxDeporte.mercado,
       config: CONFIG_ESTRATEGIA,
       proveedor: 'gemini+openrouter',
       horaColombia,
@@ -518,28 +571,30 @@ async function procesarPronostico(req, res) {
 }
 
 // =========================================================================
-// ENDPOINT /api/top3-dia (3 MEJORES JUGADAS CON MODO FLEXIBLE 80%–85%)
+// ENDPOINT /api/top3-dia (3 MEJORES JUGADAS HOCKEY 12 / DARDOS CHECKOUT+180)
 // =========================================================================
 app.post('/api/top3-dia', async (req, res) => {
   try {
     const body = req.body || {};
-    const deporte = extraerTexto(body.deporte) || 'Hockey sobre Hielo';
+    const ctxDeporte = resolverContextoDeporte(body, req.query || {});
     const notas = extraerTexto(body.notas);
     const consulta = extraerTexto(body.consulta);
     const imagenObj = extraerImagenBase64(body);
     const horaColombia = obtenerFechaHoraColombia();
 
     const systemInstruction = `
-${SYSTEM_PROMPT_HOCKEY_AUDITORIA}
+${SYSTEM_PROMPT_HOCKEY_DARDOS}
 
-Tarea: Presentar hasta 3 jugadas destacadas del día en ${deporte} (priorizando NHL, DEL y National League Suiza) en mercado 12 (referencia 80%–85%).
+Tarea: Presentar hasta 3 jugadas destacadas del día en ${ctxDeporte.deporte} con mercado ${ctxDeporte.mercado} (referencia 80%–85%).
 Hora Colombia: ${horaColombia}.
-Si algún dato de portero/baja no está confirmado, usa "NO VERIFICADO (CONTINUAR CON CONTEXTO DE EQUIPOS)" y entrega el análisis de los cruces más sólidos.
+Si algún dato no está confirmado, usa "NO VERIFICADO (CONTINUAR CON CONTEXTO)" y entrega el análisis sin relleno.
 `.trim();
 
     const promptTexto = [
-      `Deporte: ${deporte}`,
-      consulta || 'Busca y analiza las 3 mejores jugadas del día en mercado 12 (referencia 80%–85%).',
+      `Deporte: ${ctxDeporte.deporte} | Mercado: ${ctxDeporte.mercado}`,
+      ctxDeporte.umbralDardos ? `Umbral dardos: ${ctxDeporte.umbralDardos}` : '',
+      ctxDeporte.noOcurrenciaPct ? `NO ocurrencia: ${ctxDeporte.noOcurrenciaPct}` : '',
+      consulta || `Busca y analiza las 3 mejores jugadas del día en ${ctxDeporte.mercado}.`,
       notas ? `Notas: ${notas}` : ''
     ].filter(Boolean).join('\n');
 
@@ -567,6 +622,8 @@ Si algún dato de portero/baja no está confirmado, usa "NO VERIFICADO (CONTINUA
       ok: true,
       aprobado: validacion.aprobado,
       avisoRango: validacion.avisoRango,
+      deporte: ctxDeporte.deporte,
+      mercado: ctxDeporte.mercado,
       config: CONFIG_ESTRATEGIA,
       horaColombia,
       respuesta: validacion.texto,
@@ -588,6 +645,7 @@ Si algún dato de portero/baja no está confirmado, usa "NO VERIFICADO (CONTINUA
 app.post('/api/gemini-revisar', async (req, res) => {
   try {
     const body = req.body || {};
+    const ctxDeporte = resolverContextoDeporte(body, req.query || {});
     const modoRaw = extraerTexto(body.modo || body.mode || req.query?.modo).toLowerCase();
     const modo = modoRaw === 'estadisticas' ? 'estadisticas' : 'jugada';
     const consulta = extraerTexto(
@@ -597,14 +655,15 @@ app.post('/api/gemini-revisar', async (req, res) => {
     const horaColombia = obtenerFechaHoraColombia();
 
     const systemInstruction = `
-${SYSTEM_PROMPT_HOCKEY_AUDITORIA}
+${SYSTEM_PROMPT_HOCKEY_DARDOS}
+Deporte: ${ctxDeporte.deporte} | Mercado: ${ctxDeporte.mercado}.
 Modo: ${modo}. Hora Colombia: ${horaColombia}. Modelo objetivo: ${MODELO_GEMINI_FLASH}.
 `.trim();
 
     const promptTexto = consulta || (
       modo === 'estadisticas'
-        ? 'Revisa estadísticas, dinámica reciente, sin prórroga y contexto de equipos para mercado 12 (80%–85%).'
-        : 'Revisa esta jugada en mercado 12 (80%–85%) y entrega lectura de equipos.'
+        ? `Revisa estadísticas y contexto para ${ctxDeporte.deporte} (${ctxDeporte.mercado}, referencia 80%–85%).`
+        : `Revisa esta jugada en ${ctxDeporte.mercado} (referencia 80%–85%).`
     );
 
     let revision = await consultarGeminiDirecto({
@@ -629,6 +688,8 @@ Modo: ${modo}. Hora Colombia: ${horaColombia}. Modelo objetivo: ${MODELO_GEMINI_
     return res.status(200).json({
       ok: true,
       modo,
+      deporte: ctxDeporte.deporte,
+      mercado: ctxDeporte.mercado,
       config: CONFIG_ESTRATEGIA,
       modelo: MODELO_GEMINI_FLASH,
       proveedor: 'gemini+openrouter',
@@ -654,16 +715,18 @@ Modo: ${modo}. Hora Colombia: ${horaColombia}. Modelo objetivo: ${MODELO_GEMINI_
 app.post('/api/openrouter-revisar', async (req, res) => {
   try {
     const body = req.body || {};
+    const ctxDeporte = resolverContextoDeporte(body, req.query || {});
     const consulta = extraerTexto(body.consulta || body.mensaje || body.prompt || body.text);
     const imagenObj = extraerImagenBase64(body);
     const horaColombia = obtenerFechaHoraColombia();
 
     const systemInstruction = `
-${SYSTEM_PROMPT_HOCKEY_AUDITORIA}
+${SYSTEM_PROMPT_HOCKEY_DARDOS}
+Deporte: ${ctxDeporte.deporte} | Mercado: ${ctxDeporte.mercado}.
 Revisión directa vía OpenRouter. Hora Colombia: ${horaColombia}.
 `.trim();
 
-    const promptTexto = consulta || 'Analiza este cruce en mercado 12 con referencia 80%–85%.';
+    const promptTexto = consulta || `Analiza este cruce en ${ctxDeporte.mercado} con referencia 80%–85%.`;
 
     const revision = await consultarOpenRouterCascada({
       systemInstruction,
@@ -677,6 +740,8 @@ Revisión directa vía OpenRouter. Hora Colombia: ${horaColombia}.
     return res.status(200).json({
       ok: true,
       proveedor: 'openrouter',
+      deporte: ctxDeporte.deporte,
+      mercado: ctxDeporte.mercado,
       config: CONFIG_ESTRATEGIA,
       horaColombia,
       respuesta: revision,
@@ -693,21 +758,23 @@ Revisión directa vía OpenRouter. Hora Colombia: ${horaColombia}.
 });
 
 // =========================================================================
-// ENDPOINT /api/365scores-revisar
+// ENDPOINT /api/365scores-revisar (365Scores Hockey / DartScores Dardos)
 // =========================================================================
 app.post('/api/365scores-revisar', async (req, res) => {
   try {
     const body = req.body || {};
+    const ctxDeporte = resolverContextoDeporte(body, req.query || {});
     const consulta = extraerTexto(body.consulta || body.mensaje || body.prompt || body.text);
     const imagenObj = extraerImagenBase64(body);
     const horaColombia = obtenerFechaHoraColombia();
 
     const systemInstruction = `
-${SYSTEM_PROMPT_HOCKEY_AUDITORIA}
-Cruce de referencia: 365Scores (rachas, dinámica de equipos y estado general). Hora Colombia: ${horaColombia}.
+${SYSTEM_PROMPT_HOCKEY_DARDOS}
+Cruce de referencia: ${ctxDeporte.fuenteCruce} | Deporte: ${ctxDeporte.deporte} | Mercado: ${ctxDeporte.mercado}.
+Hora Colombia: ${horaColombia}.
 `.trim();
 
-    const promptTexto = consulta || 'Cruza este partido en 365Scores para mercado 12 (80%–85%).';
+    const promptTexto = consulta || `Cruza este partido en ${ctxDeporte.fuenteCruce} para ${ctxDeporte.mercado} (80%–85%).`;
 
     let revision = await consultarOpenRouterCascada({
       systemInstruction,
@@ -729,12 +796,14 @@ Cruce de referencia: 365Scores (rachas, dinámica de equipos y estado general). 
     }
 
     if (!revision) {
-      throw new Error('No se pudo completar el cruce con 365Scores.');
+      throw new Error(`No se pudo completar el cruce con ${ctxDeporte.fuenteCruce}.`);
     }
 
     return res.status(200).json({
       ok: true,
-      fuente: '365Scores',
+      fuente: ctxDeporte.fuenteCruce,
+      deporte: ctxDeporte.deporte,
+      mercado: ctxDeporte.mercado,
       config: CONFIG_ESTRATEGIA,
       horaColombia,
       respuesta: revision,
@@ -744,7 +813,7 @@ Cruce de referencia: 365Scores (rachas, dinámica de equipos y estado general). 
     console.error('Error en /api/365scores-revisar:', err);
     return res.status(500).json({
       ok: false,
-      error: 'Error al consultar 365Scores.',
+      error: 'Error al consultar la fuente estadística.',
       detalle: err?.message || String(err)
     });
   }
@@ -753,7 +822,7 @@ Cruce de referencia: 365Scores (rachas, dinámica de equipos y estado general). 
 app.get('/health', (req, res) => {
   return res.status(200).json({
     ok: true,
-    estado: 'Servidor Fútbol + Hockey Mundial activo (Bwin 12 | Top 3 Mixto | 80-85% Flexible | 3H)',
+    estado: 'Servidor Hockey 12 + Dardos (Checkout más alto + 180) activo',
     config: CONFIG_ESTRATEGIA,
     fuentes: FUENTES_ESTADISTICAS,
     proveedor: 'gemini+openrouter',
@@ -786,7 +855,7 @@ app.get('/', (req, res) => {
   const indexInRoot = path.join(__dirname, 'index.html');
   if (fs.existsSync(indexInPublic)) return res.sendFile(indexInPublic);
   if (fs.existsSync(indexInRoot)) return res.sendFile(indexInRoot);
-  return res.status(200).send('Servidor Fútbol + Hockey Mundial activo (Bwin 12 | Top 3 Mixto | 80-85%).');
+  return res.status(200).send('Servidor Hockey 12 + Dardos (Checkout más alto + 180) activo.');
 });
 
 app.post('/api/pronostico', procesarPronostico);
@@ -794,7 +863,7 @@ app.post(/.*/, procesarPronostico);
 
 app.get(/^\/api\/.*/, (req, res) => {
   if (extraerTexto(req.query)) return procesarPronostico(req, res);
-  return res.status(200).json({ ok: true, mensaje: 'Endpoint listo para POST con pantallazo de Bwin.' });
+  return res.status(200).json({ ok: true, mensaje: 'Endpoint listo para POST con pantallazo.' });
 });
 
 app.use((req, res) => {
@@ -802,11 +871,11 @@ app.use((req, res) => {
   const indexInRoot = path.join(__dirname, 'index.html');
   if (fs.existsSync(indexInPublic)) return res.sendFile(indexInPublic);
   if (fs.existsSync(indexInRoot)) return res.sendFile(indexInRoot);
-  return res.status(200).send('Servidor Fútbol + Hockey Mundial activo (Bwin 12 | Top 3 Mixto | 80-85%).');
+  return res.status(200).send('Servidor Hockey 12 + Dardos (Checkout más alto + 180) activo.');
 });
 
 app.listen(PORT, () => {
-  console.log(`Servidor Fútbol + Hockey 12 activo en puerto ${PORT} | ${obtenerFechaHoraColombia()}`);
+  console.log(`Servidor Hockey 12 + Dardos activo en puerto ${PORT} | ${obtenerFechaHoraColombia()}`);
   const baseUrl = process.env.RENDER_EXTERNAL_URL || process.env.APP_URL || `http://127.0.0.1:${PORT}`;
   const healthUrl = `${baseUrl.replace(/\/+$/, '')}/health`;
 
